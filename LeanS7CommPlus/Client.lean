@@ -701,24 +701,47 @@ def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challen
     (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client :=
   client.openSessionKeyW client.ioWire (Client.ioDraws testKey2) reply challenge fingerprint password
 
-/-- Open a session with each candidate key in turn, a fresh connection for every one
-    after the first, until a controller accepts one. -/
-def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) :
-    Client → CreateObjectReply → List String → IO Client
-  | _, _, [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
+/-- What probing bundled keys does with connections: open a fresh one (CreateObject),
+    close one, and run the SessionKey setup with one candidate key on one. -/
+structure ProbeOps (m : Type → Type) where
+  create : m (Client × CreateObjectReply)
+  close : Client → m Unit
+  openKey : Client → CreateObjectReply → ByteArray → String → m Client
+
+/-- The message when no bundled key was accepted. -/
+def refusedEveryKey : String := "the controller refused every bundled S7-1500 key"
+
+/-- Open a session with each candidate key in turn, in any monad: the first on the given
+    connection, every later one on a fresh connection after the one before it was
+    closed, until a controller accepts one. -/
+def Client.openWithCandidatesW {m : Type → Type} [Monad m] [MonadExcept IO.Error m] (ops : ProbeOps m) :
+    Client → CreateObjectReply → List String → m Client
+  | _, _, [] => throw <| IO.userError refusedEveryKey
   | client, reply, fingerprint :: rest => do
     let some challenge := reply.challenge
       | throw <| IO.userError "the controller sends no session challenge"
-    try
-      client.openSessionKey reply challenge fingerprint testKey2 password
-    catch _ =>
-      try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
+    tryCatch (ops.openKey client reply challenge fingerprint) fun _ => do
+      ops.close client
       match rest with
-      | [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
-      | _ =>
-        let (client, reply) ← Client.create host port timeoutMs peer
-        Client.openWithCandidates host port timeoutMs testKey2 password peer client reply rest
+      | [] => throw <| IO.userError refusedEveryKey
+      | _ :: _ =>
+        let (client, reply) ← ops.create
+        Client.openWithCandidatesW ops client reply rest
+
+/-- `ProbeOps` on real connections to `host`. Closing ignores a failure, since the
+    connection is given up anyway. -/
+def Client.ioProbeOps (host : String) (port : UInt16) (timeoutMs : Option Nat)
+    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) : ProbeOps IO where
+  create := Client.create host port timeoutMs peer
+  close client := try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
+  openKey client reply challenge fingerprint := client.openSessionKey reply challenge fingerprint testKey2 password
+
+/-- Open a session with each candidate key in turn, a fresh connection for every one
+    after the first, until a controller accepts one (`Client.openWithCandidatesW`). -/
+def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
+    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) :
+    Client → CreateObjectReply → List String → IO Client :=
+  Client.openWithCandidatesW (Client.ioProbeOps host port timeoutMs testKey2 password peer)
 
 def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArray)
     (password : Option String) (timeoutMs : Option Nat) (peer : PeerProfile) : IO Client := do

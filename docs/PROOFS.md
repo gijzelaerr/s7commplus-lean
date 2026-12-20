@@ -727,6 +727,18 @@ only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup 
 two legitimation requests exactly when a password is given, the protection-level read), in
 that order, and no other frame.
 
+### Probing bundled keys
+
+`Client.openWithCandidates` (a CPU that advertises no key, probed with the bundled S7-1500
+keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
+runs it on a log of keys tried and connections closed and opened, with every attempt's outcome
+an arbitrary function of what happened before. `ProbeIO.probe_log`: every run does a prefix of
+`ProbeIO.probeAll`, so the keys go in the given order, each at most once, and each key after
+the first only on a fresh connection after the one before was closed. `ProbeIO.probe_ok`: a run
+that succeeds stopped at the first accepted key and returns what that key's setup gave.
+`ProbeIO.probe_refused`: when every key is refused, every key is tried once and the run fails
+with `refusedEveryKey`.
+
 ### Session payloads, characterised
 
 Plan phase 8d. `decodeSecurityKey_canonical`: an
@@ -949,7 +961,7 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup
   (`ClientIO.openPlain_ok`), the SessionKey setup (`SessionKeyIO.openSessionKey_ok`) and the
   batch, tag and identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`,
-  `MultiIO.readIdentification_ok`). The comments, subscriptions, alarms, waiting for an
-  operating state, the key probing across connections, the `tls/` package and the CLI are
-  not, and read controller bytes only through the pure decoders above. The sockets and the
+  `MultiIO.readIdentification_ok`), and the key probing across connections
+  (`ProbeIO.probe_ok`). The comments, subscriptions, alarms, waiting for an operating state,
+  the `tls/` package and the CLI are not, and read controller bytes only through the pure decoders above. The sockets and the
   random source are trusted.
