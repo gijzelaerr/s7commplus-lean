@@ -24,9 +24,8 @@ can send:
   In particular a write returns only when the reply's return value is zero and it lists no
   item error, and a read returns only the bytes of a single BLOB result.
 
-What is not covered: `PlcSession.setOperatingState` (it waits on the clock), the
-multi-request operations above these (tags, identification, comments), and the TLS
-client's exchanges.
+The operations that take several requests are in `MultiIO` and `SubscriptionIO`
+(including `PlcSession.setOperatingState`, which waits on the clock).
 -/
 
 namespace LeanS7CommPlus
