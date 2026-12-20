@@ -3248,6 +3248,11 @@ def testLifecycle : IO Unit := do
   check ((Cli.parseCommands ["read", "1", "0", "4", ";"]).isNone) "an empty command is refused"
   check ((Cli.parseCommand ["read", "1", "0", "4"]).map Cli.Command.retriedOnDrop == some true &&
     (Cli.parseCommand ["write", "1", "0", "aa"]).map Cli.Command.retriedOnDrop == some false) "reads retried, writes not"
+  check ((Cli.parseCommand ["set-operating-state", "STOP", "--allow-control"]).isSome &&
+    (Cli.parseCommand ["set-clock", "1", "--allow-control"]).isSome &&
+    (Cli.parseCommand ["set-operating-state", "STOP"]).isNone &&
+    (Cli.parseCommand ["set-clock", "1"]).isNone &&
+    (Cli.parseCommand ["read", "1", "0", "4", "--allow-control"]).isNone) "control commands need --allow-control, and only they take it"
   let registry := ((SubscriptionRegistry.Registry.register {} 7 1 10 5 100 [(0x8A0E0001, [3])] 20).getD {}).clear
   check (registry.restorable.map (fun spec => (spec.subscriptionId, spec.variables, spec.cycleMs)) ==
     [(7, [(0x8A0E0001, [3])], 20)]) "clear remembers variables and cycle for resubscribe"

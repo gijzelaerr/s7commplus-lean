@@ -179,7 +179,7 @@ def parsePath (text : String) : Option (UInt32 × List UInt32) :=
   | area :: lids@(_ :: _) => do pure (← parseId area, ← lids.mapM parseId)
   | _ => none
 
-def parseCommand : List String → Option Command
+def parseOtherCommand : List String → Option Command
   | ["read", db, start, size] => do pure (.read (← parseDb db) (← parseOffset start) (← parseOffset size))
   | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
   | ["browse"] => some .browse
@@ -207,11 +207,6 @@ def parseCommand : List String → Option Command
         pure (area, lids, Value.scalar (.blob 0 (← parseHex hex)))
       | _ => none).map .writeLidsMulti
   | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
-  | ["set-clock", nanoseconds, "--allow-control"] => do
-    let value ← nanoseconds.toNat?
-    if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
-  | ["set-operating-state", "STOP", "--allow-control"] => some (.setOperatingState .stop)
-  | ["set-operating-state", "RUN", "--allow-control"] => some (.setOperatingState .run)
   | ["alarms"] => some .alarms
   | ["subscribe-alarms", count] => do
     let count ← count.toNat?
@@ -232,6 +227,28 @@ def parseCommand : List String → Option Command
       | [tag, hex] => do pure (tag, ← parseHex hex)
       | _ => none).map .writeTags
   | _ => none
+
+/-- The commands that change the controller's clock or operating state, without the
+    `--allow-control` that must follow them. -/
+def parseControlCommand : List String → Option Command
+  | ["set-clock", nanoseconds] => do
+    let value ← nanoseconds.toNat?
+    if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
+  | ["set-operating-state", "STOP"] => some (.setOperatingState .stop)
+  | ["set-operating-state", "RUN"] => some (.setOperatingState .run)
+  | _ => none
+
+/-- Whether a command changes the controller's clock or operating state. -/
+def Command.needsAllowControl : Command → Bool
+  | .setClock .. | .setOperatingState .. => true
+  | _ => false
+
+/-- A command line: `set-clock` and `set-operating-state` only with `--allow-control` after
+    them, every other command without it. -/
+def parseCommand (args : List String) : Option Command :=
+  match args.getLast? with
+  | some "--allow-control" => parseControlCommand args.dropLast
+  | _ => (parseOtherCommand args).filter (!·.needsAllowControl)
 
 /-- Text as UTF-8, or its bytes as hex when they are not UTF-8. -/
 def textOf (utf8 : ByteArray) : String := (String.fromUTF8? utf8).getD (toHex utf8)
@@ -341,181 +358,229 @@ def notificationLine (notification : Notification) : String :=
     | .value reference value | .valueVlq reference value => s!"{reference}={toHex value.rawBytes}"
     | .error status reference => s!"{reference}=error {status}")
 
-/-- Run a command on an open session and print its output. -/
-def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits) :
-    Command → IO σ
+/-- What the commands need: a session's operations (`SessionOps`) and the session-level
+    ones beyond them, a clock for waiting on an operating state, and output, in any monad.
+    `PlcSession.cliOps` gives a session's own in `IO`. -/
+structure CliOps (σ : Type) (m : Type → Type) extends SessionOps σ m where
+  exploreRaw : σ → UInt32 → List UInt32 → m (σ × ByteArray)
+  reconnect : σ → m σ
+  resubscribe : σ → m (σ × List (Nat × UInt32) × List (Nat × String))
+  subscribe : σ → List (UInt32 × List UInt32) → SubscriptionOptions → m (σ × UInt32)
+  receiveNotification : σ → Option UInt32 → m (σ × Notification)
+  unsubscribe : σ → UInt32 → m σ
+  readAlarms : σ → m (σ × List AlarmRecord)
+  subscribeAlarms : σ → AlarmOptions → m (σ × UInt32)
+  receiveAlarmNotification : σ → m (σ × AlarmEvent)
+  unsubscribeAlarms : σ → UInt32 → m σ
+  clock : Clock m
+  /-- Print a line of output. -/
+  println : String → m Unit
+  /-- Flush the output. -/
+  flush : m Unit
+  /-- The preset dictionaries in a directory (`readDictionaries`). -/
+  dictionariesIn : System.FilePath → m (List ByteArray)
+
+/-- A session's commands in `IO`: its own operations, the system clock and standard output. -/
+def PlcSession.cliOps (σ : Type) [PlcSession σ] : CliOps σ IO :=
+  { PlcSession.ops σ with
+    exploreRaw := PlcSession.exploreRaw
+    reconnect := PlcSession.reconnect
+    resubscribe := PlcSession.resubscribe
+    subscribe := PlcSession.subscribe
+    receiveNotification := PlcSession.receiveNotification
+    unsubscribe := PlcSession.unsubscribe
+    readAlarms := PlcSession.readAlarms
+    subscribeAlarms := PlcSession.subscribeAlarms
+    receiveAlarmNotification := PlcSession.receiveAlarmNotification
+    unsubscribeAlarms := PlcSession.unsubscribeAlarms
+    clock := ioClock
+    println := IO.println
+    flush := do (← IO.getStdout).flush
+    dictionariesIn := readDictionaries }
+
+section Run
+variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- `count` notifications of a data subscription, each printed as it arrives. -/
+def receiveNotificationsW (ops : CliOps σ m) (id : Option UInt32) (flush : Bool) : Nat → σ → m σ
+  | 0, session => pure session
+  | count + 1, session => do
+    let (session, notification) ← ops.receiveNotification session id
+    ops.println (notificationLine notification)
+    if flush then ops.flush
+    receiveNotificationsW ops id flush count session
+
+/-- `count` alarm notifications, each printed as it arrives. -/
+def receiveAlarmsW (ops : CliOps σ m) : Nat → σ → m σ
+  | 0, session => pure session
+  | count + 1, session => do
+    let (session, event) ← ops.receiveAlarmNotification session
+    ops.println (s!"{event.subscriptionId}:{event.sequenceNumber}:" ++
+      ";".intercalate (event.alarms.map alarmRecordText))
+    ops.flush
+    receiveAlarmsW ops count session
+
+/-- The preset dictionaries in `directory`, which must hold some. -/
+def someDictionariesW (ops : CliOps σ m) (directory : String) : m (List ByteArray) := do
+  let dictionaries ← ops.dictionariesIn directory
+  if dictionaries.isEmpty then failW s!"no preset dictionaries in {directory}" else pure dictionaries
+
+/-- Run a command on an open session and print its output, in any monad. -/
+def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Command → m σ
   | .read db start size => do
-    let (session, data) ← PlcSession.readDb session db start size
-    IO.println (toHex data)
+    let (session, data) ← ops.readDb session db start size
+    ops.println (toHex data)
     pure session
-  | .write db start data => PlcSession.writeDb session db start data
+  | .write db start data => ops.writeDb session db start data
   | .browse => do
-    let (session, blocks) ← PlcSession.listDataBlocks session
+    let (session, blocks) ← ops.listDataBlocks session
     for (_, name, number) in blocks do
-      IO.println s!"{number} {name}"
+      ops.println s!"{number} {name}"
     pure session
   | .programObjects => do
-    let (session, items) ← PlcSession.explore session 3 programObjectAttributes
+    let (session, items) ← ops.explore session 3 programObjectAttributes
     for o in programObjects items do
       let opt (v : Option Nat) := (v.map toString).getD "-"
       let bit (b : Bool) := if b then "1" else "0"
-      IO.println s!"{showCode o.relationId.toUInt64} {o.classId.toNat} {opt o.number} {opt o.language} {bit o.knowhowProtected} {bit o.unlinked} {escapeField o.name}"
+      ops.println s!"{showCode o.relationId.toUInt64} {o.classId.toNat} {opt o.number} {opt o.language} {bit o.knowhowProtected} {bit o.unlinked} {escapeField o.name}"
     pure session
   | .cpuState => do
-    let (session, state) ← PlcSession.readCpuState session
-    IO.println state.name
+    let (session, state) ← ops.readCpuState session
+    ops.println state.name
     pure session
   | .blockProperties relationId none => do
-    let (session, properties) ← PlcSession.readBlockProperties session relationId
+    let (session, properties) ← ops.readBlockProperties session relationId
     for line in blockPropertiesLines properties do
-      IO.println line
+      ops.println line
     pure session
   | .blockProperties relationId (some directory) => do
-    let dictionaries ← readDictionaries directory
-    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
-    let (session, items) ← PlcSession.explore session relationId blockPropertyAttributes
+    let dictionaries ← someDictionariesW ops directory
+    let (session, items) ← ops.explore session relationId blockPropertyAttributes
     match blockDetails dictionaries relationId items with
-    | .error message => throw <| IO.userError message
-    | .ok (properties, d) =>
+    | .error message => failW message
+    | .ok (properties, d) => do
       for line in blockDetailsLines properties d do
-        IO.println line
-    pure session
+        ops.println line
+      pure session
   | .comments directory => do
-    let dictionaries ← readDictionaries directory
-    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
-    let (session, items) ← PlcSession.explore session 3 Comments.attributes
+    let dictionaries ← someDictionariesW ops directory
+    let (session, items) ← ops.explore session 3 Comments.attributes
     match Comments.collect dictionaries items with
-    | .error message => throw <| IO.userError s!"comments: {message}"
-    | .ok resolved =>
+    | .error message => failW s!"comments: {message}"
+    | .ok resolved => do
       for (name, texts) in resolved.entries do
         for (language, text) in texts do
-          IO.println s!"{escapeField name}\t{escapeField language}\t{escapeField text}"
-    pure session
+          ops.println s!"{escapeField name}\t{escapeField language}\t{escapeField text}"
+      pure session
   | .exploreXml relationId directory => do
-    let dictionaries ← readDictionaries directory
-    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
-    let (session, payload) ← PlcSession.exploreRaw session relationId []
+    let dictionaries ← someDictionariesW ops directory
+    let (session, payload) ← ops.exploreRaw session relationId []
     match ExploreXml.findAndDecompress dictionaries payload with
-    | .error message => throw <| IO.userError s!"explore-xml: {message}"
-    | .ok none => IO.println "none"
-    | .ok (some text) => IO.println (escapeField text)
-    pure session
+    | .error message => failW s!"explore-xml: {message}"
+    | .ok none => do ops.println "none"; pure session
+    | .ok (some text) => do ops.println (escapeField text); pure session
   | .identify => do
-    let (session, identification) ← PlcSession.readIdentification session
+    let (session, identification) ← ops.readIdentification session
     for line in identificationLines identification do
-      IO.println line
+      ops.println line
     pure session
   | .clock => do
-    let (session, nanoseconds) ← PlcSession.readClock session
-    IO.println s!"{nanoseconds.toNat}"
+    let (session, nanoseconds) ← ops.readClock session
+    ops.println s!"{nanoseconds.toNat}"
     pure session
   | .readLids area lids => do
-    let (session, value) ← PlcSession.readSymbolic session area lids
-    IO.println (valueLine value)
+    let (session, value) ← ops.readSymbolic session area lids
+    ops.println (valueLine value)
     pure session
   | .typeOf area => do
-    let (session, id) ← PlcSession.typeInfoId session area
-    IO.println s!"{id}"
+    let (session, id) ← ops.typeInfoId session area
+    ops.println s!"{id}"
     pure session
   | .typeInfo => do
-    let (session, objects) ← PlcSession.typeInformation session
+    let (session, objects) ← ops.typeInformation session
     for object in objects do
-      IO.println s!"type {object.relationId}"
+      ops.println s!"type {object.relationId}"
       for (element, name) in object.vartypes.zip (object.varnames ++
           List.replicate (object.vartypes.length - object.varnames.length) ByteArray.empty) do
-        IO.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
+        ops.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
     pure session
   | .symbols => do
-    let (session, all) ← PlcSession.allLeaves session
+    let (session, all) ← ops.allLeaves session
     for (_, area, leaf) in all do
-      IO.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
+      ops.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
     pure session
   | .readTag tag => do
-    let (session, value) ← PlcSession.readTag session tag
-    IO.println (valueLine value)
+    let (session, value) ← ops.readTag session tag
+    ops.println (valueLine value)
     pure session
   | .readMulti ranges => do
-    let (session, results) ← PlcSession.readDbMulti session ranges limits
+    let (session, results) ← ops.readDbMulti session ranges limits
     for result in results do
-      IO.println (match result with
+      ops.println (match result with
         | .ok data => toHex data
         | .error code => s!"error {showCode code}")
     pure session
   | .writeMulti items => do
-    let (session, errors) ← PlcSession.writeDbMulti session items limits
-    for error in errors do IO.println (writtenLine error)
+    let (session, errors) ← ops.writeDbMulti session items limits
+    for error in errors do ops.println (writtenLine error)
     pure session
   | .readLidsMulti variables => do
-    let (session, results) ← PlcSession.readSymbolicMulti session variables limits
-    for result in results do IO.println (resultLine result)
+    let (session, results) ← ops.readSymbolicMulti session variables limits
+    for result in results do ops.println (resultLine result)
     pure session
   | .writeLidsMulti variables => do
-    let (session, errors) ← PlcSession.writeSymbolicMulti session variables limits
-    for error in errors do IO.println (writtenLine error)
+    let (session, errors) ← ops.writeSymbolicMulti session variables limits
+    for error in errors do ops.println (writtenLine error)
     pure session
   | .readTags tags => do
-    let (session, results) ← PlcSession.readTags session tags limits
-    for result in results do IO.println (resultLine result)
+    let (session, results) ← ops.readTags session tags limits
+    for result in results do ops.println (resultLine result)
     pure session
   | .writeTags values => do
-    let (session, errors) ← PlcSession.writeTags session values limits
-    for error in errors do IO.println (writtenLine error)
+    let (session, errors) ← ops.writeTags session values limits
+    for error in errors do ops.println (writtenLine error)
     pure session
   | .setClock nanoseconds => do
-    let session ← PlcSession.setClock session nanoseconds
-    IO.println "ok"
+    let session ← ops.setClock session nanoseconds
+    ops.println "ok"
     pure session
   | .setOperatingState request => do
-    let session ← PlcSession.setOperatingState session request
-    IO.println "ok"
+    let session ← ops.setOperatingState ops.clock session request
+    ops.println "ok"
     pure session
   | .subscribe count variables => do
     -- A 20 ms cycle, as the port CLIs subscribe, so changes show up quickly.
-    let (session, id) ← PlcSession.subscribe session variables { cycleMs := 20 }
-    let mut session := session
-    for _ in [0:count] do
-      let (next, notification) ← PlcSession.receiveNotification session (some id)
-      session := next
-      IO.println (" ".intercalate (notification.items.map fun
-        | .value reference value | .valueVlq reference value => s!"{reference}={toHex value.rawBytes}"
-        | .error status reference => s!"{reference}=error {status}"))
-      (← IO.getStdout).flush
-    PlcSession.unsubscribe session id
-  | .reconnect => PlcSession.reconnect session
+    let (session, id) ← ops.subscribe session variables { cycleMs := 20 }
+    let session ← receiveNotificationsW ops (some id) true count session
+    ops.unsubscribe session id
+  | .reconnect => ops.reconnect session
   | .subscribeReconnect count variables => do
-    let (session, id) ← PlcSession.subscribe session variables { cycleMs := 20 }
-    let mut session := session
-    for _ in [0:count] do
-      let (next, notification) ← PlcSession.receiveNotification session (some id)
-      session := next
-      IO.println (notificationLine notification)
-    session ← PlcSession.reconnect session
-    let (next, restored, failed) ← PlcSession.resubscribe session
-    session := next
-    for (old, new) in restored do IO.println s!"restored {old} {new.toNat}"
-    for (old, message) in failed do IO.println s!"failed {old} {message}"
-    let some (_, newId) := restored.find? (·.1 == id.toNat)
-      | throw <| IO.userError "the subscription was not restored"
-    for _ in [0:count] do
-      let (next, notification) ← PlcSession.receiveNotification session (some newId)
-      session := next
-      IO.println (notificationLine notification)
-    (← IO.getStdout).flush
-    PlcSession.unsubscribe session newId
+    let (session, id) ← ops.subscribe session variables { cycleMs := 20 }
+    let session ← receiveNotificationsW ops (some id) false count session
+    let session ← ops.reconnect session
+    let (session, restored, failed) ← ops.resubscribe session
+    for (old, new) in restored do ops.println s!"restored {old} {new.toNat}"
+    for (old, message) in failed do ops.println s!"failed {old} {message}"
+    match restored.find? (·.1 == id.toNat) with
+    | none => failW "the subscription was not restored"
+    | some (_, newId) => do
+      let session ← receiveNotificationsW ops (some newId) false count session
+      ops.flush
+      ops.unsubscribe session newId
   | .alarms => do
-    let (session, alarms) ← PlcSession.readAlarms session
-    IO.println s!"{alarms.length} alarms"
-    for alarm in alarms do IO.println (alarmRecordText alarm)
+    let (session, alarms) ← ops.readAlarms session
+    ops.println s!"{alarms.length} alarms"
+    for alarm in alarms do ops.println (alarmRecordText alarm)
     pure session
   | .subscribeAlarms count => do
-    let (session, id) ← PlcSession.subscribeAlarms session {}
-    let mut session := session
-    for _ in [0:count] do
-      let (next, event) ← PlcSession.receiveAlarmNotification session
-      session := next
-      IO.println (s!"{event.subscriptionId}:{event.sequenceNumber}:" ++
-        ";".intercalate (event.alarms.map alarmRecordText))
-      (← IO.getStdout).flush
-    PlcSession.unsubscribeAlarms session id
+    let (session, id) ← ops.subscribeAlarms session {}
+    let session ← receiveAlarmsW ops count session
+    ops.unsubscribeAlarms session id
+
+end Run
+
+/-- Run a command on an open session and print its output. -/
+def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits) (command : Command) : IO σ :=
+  runCommandW (PlcSession.cliOps σ) limits session command
 
 end LeanS7CommPlus.Cli

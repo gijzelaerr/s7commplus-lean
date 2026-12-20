@@ -62,11 +62,12 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
 SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
 splitting a tag name's text into steps is tested, not proved (resolving the steps is); the IO code of
-the clients and the CLI are not proved beyond the batch loops, the request path every
+the clients are not proved beyond the batch loops, the request path every
 request takes (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request
 operations (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the batch, tag and
-identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`) and the SessionKey setup
-(`SessionKeyIO.openSessionKey_ok`), but read controller bytes only through the proved decoders. Behaviour that only a controller decides (where a reply carries its
+identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`), the SessionKey setup
+(`SessionKeyIO.openSessionKey_ok`), subscriptions, alarms and key probing, and what the CLI's
+commands can change (`CliAssurance.runCommand_withoutControl`); the TLS setup is not, but read controller bytes only through the proved decoders. Behaviour that only a controller decides (where a reply carries its
 IntegrityId, fragment sizes, operating-state codes) is a named parameter with the capture
 that fixes it, not a theorem.
 
