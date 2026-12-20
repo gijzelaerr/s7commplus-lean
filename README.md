@@ -64,7 +64,8 @@ SHA-256, HMAC) are checked against known-answer vectors only, and are not consta
 splitting a tag name's text into steps is tested, not proved (resolving the steps is); the IO code of
 the clients and the CLI are not proved beyond the batch loops, the request path every
 request takes (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request
-operations (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`) and the SessionKey setup
+operations (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the batch, tag and
+identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`) and the SessionKey setup
 (`SessionKeyIO.openSessionKey_ok`), but read controller bytes only through the proved decoders. Behaviour that only a controller decides (where a reply carries its
 IntegrityId, fragment sizes, operating-state codes) is a named parameter with the capture
 that fixes it, not a theorem.

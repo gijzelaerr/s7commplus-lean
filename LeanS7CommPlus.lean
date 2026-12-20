@@ -49,6 +49,7 @@ import LeanS7CommPlus.Client
 import LeanS7CommPlus.ClientIO
 import LeanS7CommPlus.OperationsIO
 import LeanS7CommPlus.SessionKeyIO
+import LeanS7CommPlus.MultiIO
 import LeanS7CommPlus.Symbols
 import LeanS7CommPlus.SymbolsAssurance
 import LeanS7CommPlus.Batch

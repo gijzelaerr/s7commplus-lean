@@ -119,91 +119,19 @@ def writeBatchWith {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {σ : 
 def ItemResult.bytes (result : ItemResult) : Except UInt64 ByteArray :=
   result.map Value.rawBytes
 
-namespace PlcSession
+/-- The roots of each tag's block, as `resolveTagLeaves` reads them. -/
+def tagRootOf (roots : List (String × UInt32 × UInt32)) (block : String) : Option (UInt32 × UInt32) :=
+  (roots.find? (·.1 == block)).map (·.2)
 
-variable {σ : Type} [PlcSession σ]
-
-/-- Read the items at `addresses`: one result per address, in order. -/
-def readItems (session : σ) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
-    IO (σ × List ItemResult) :=
-  readBatchWith session readExchange limits (frameOverhead session) (qualifierForm session) addresses
-
-/-- Write values to items: for each, in order, `none` if the PLC accepted it, else its
-    PLC error. -/
-def writeItems (session : σ) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
-    IO (σ × List (Option UInt64)) :=
-  writeBatchWith session writeExchange limits (frameOverhead session) (qualifierForm session) items
-
-/-- Read several data-block ranges `(db, start, size)`: per range, its bytes or its PLC
-    error (s7commplus `db_read_multi`). -/
-def readDbMulti (session : σ) (ranges : List (UInt16 × UInt32 × UInt32)) (limits : BatchLimits := {}) :
-    IO (σ × List (Except UInt64 ByteArray)) := do
-  let (session, results) ← readItems session
-    (ranges.map fun (db, start, size) => ItemAddress.db db start size) limits
-  pure (session, results.map ItemResult.bytes)
-
-/-- Write bytes at several data-block offsets `(db, start, data)`, each as a BLOB
-    (s7commplus `db_write_multi`): per item, `none` or its PLC error. -/
-def writeDbMulti (session : σ) (items : List (UInt16 × UInt32 × ByteArray)) (limits : BatchLimits := {}) :
-    IO (σ × List (Option UInt64)) :=
-  writeItems session (items.map fun (db, start, data) =>
-    (ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data))) limits
-
-/-- Read several variables by access area and LID path (s7commplus
-    `read_symbolic_multi`): per variable, its value or its PLC error. -/
-def readSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32))
-    (limits : BatchLimits := {}) : IO (σ × List ItemResult) :=
-  readItems session (variables.map fun (area, lids) => ItemAddress.symbolic area lids) limits
-
-/-- Write typed values to several variables by access area and LID path, as s7commplus
-    `write_tags` sends them once it has the PValue type: per variable, `none` or its PLC
-    error. -/
-def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 × Value))
-    (limits : BatchLimits := {}) : IO (σ × List (Option UInt64)) :=
-  writeItems session (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
-    limits
-
-/-- The access area, LID path and software datatype of each tag name,
-    `Block.Member[index]...`, in order. The data-block list and the type information are
-    read once, and each block's type-info id once. An unknown block or name throws before
-    anything is read. -/
-def resolveTagLeaves (session : σ) (tags : List String) :
-    IO (σ × List (UInt32 × List UInt32 × UInt8)) := do
-  let split (tag : String) : String × String := match tag.splitOn "." with
-    | block :: rest => (block, ".".intercalate rest)
-    | [] => ("", "")
-  let (first, blocks) ← listDataBlocks session
-  let mut session := first
-  let mut roots : Array (String × UInt32 × UInt32) := #[]
-  for tag in tags do
-    let (block, _) := split tag
-    if roots.any (·.1 == block) then continue
-    let some (area, _, _) := blocks.find? (·.2.1 == block)
-      | throw <| IO.userError s!"no data block {block}"
-    let (next, typeId) ← typeInfoId session area
-    session := next
-    roots := roots.push (block, area, typeId)
-  let (last, types) ← typeInformation session
-  let resolved ← tags.mapM fun tag => do
-    let (block, name) := split tag
-    let some (_, area, typeId) := roots.find? (·.1 == block)
-      | throw <| IO.userError s!"no data block {block}"
-    match resolveLeaf types typeId name with
-    | .ok (lids, softdatatype) => pure (area, lids, softdatatype)
-    | .error message => throw <| IO.userError message
-  pure (last, resolved)
-
-/-- The access area and LID path of each tag name; see `resolveTagLeaves`. -/
-def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) := do
-  let (session, leaves) ← resolveTagLeaves session tags
-  pure (session, leaves.map fun (area, lids, _) => (area, lids))
-
-/-- Read several tags by name in as few requests as `limits` allow (s7commplus
-    `read_tags`): per tag, its value or its PLC error. -/
-def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
-    IO (σ × List ItemResult) := do
-  let (session, variables) ← resolveTags session tags
-  readSymbolicMulti session variables limits
+/-- The access area, LID path and software datatype of each tag, from the roots of their
+    blocks and the type information; the first tag that does not resolve is the error. -/
+def resolveTagsIn (types : List TypeObject) (roots : List (String × UInt32 × UInt32)) (tags : List String) :
+    Except String (List (UInt32 × List UInt32 × UInt8)) :=
+  tags.mapM fun tag =>
+    let (block, name) := splitTag tag
+    match tagRootOf roots block with
+    | none => .error s!"no data block {block}"
+    | some (area, typeId) => (resolveLeaf types typeId name).map fun (lids, softdatatype) => (area, lids, softdatatype)
 
 /-- The values s7commplus `write_tags` sends for resolved tags and their raw bytes: each
     in the write form of its software datatype (`writeForm`, `typedValue`). The first tag
@@ -217,25 +145,172 @@ def tagWriteValues (leaves : List (UInt32 × List UInt32 × UInt8)) (names : Lis
       | .ok value => .ok (area, lids, value)
       | .error error => .error s!"{name}: {repr error}"
 
+/-- The variables `writeTagsTyped` writes: each resolved tag with its given value. -/
+def typedTagVariables (variables : List (UInt32 × List UInt32)) (values : List (String × Value)) :
+    List (UInt32 × List UInt32 × Value) :=
+  (variables.zip values).map fun ((area, lids), (_, value)) => (area, lids, value)
+
+namespace SessionOps
+
+variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] (ops : SessionOps σ m)
+
+/-- Read the items at `addresses`: one result per address, in order. -/
+def readItems (session : σ) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
+    m (σ × List ItemResult) :=
+  readBatchWith session ops.readExchange limits (ops.frameOverhead session) (ops.qualifierForm session) addresses
+
+/-- Write values to items: for each, in order, `none` if the PLC accepted it, else its
+    PLC error. -/
+def writeItems (session : σ) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
+    m (σ × List (Option UInt64)) :=
+  writeBatchWith session ops.writeExchange limits (ops.frameOverhead session) (ops.qualifierForm session) items
+
+/-- Read several data-block ranges `(db, start, size)`: per range, its bytes or its PLC
+    error (s7commplus `db_read_multi`). -/
+def readDbMulti (session : σ) (ranges : List (UInt16 × UInt32 × UInt32)) (limits : BatchLimits := {}) :
+    m (σ × List (Except UInt64 ByteArray)) := do
+  let (session, results) ← ops.readItems session
+    (ranges.map fun (db, start, size) => ItemAddress.db db start size) limits
+  pure (session, results.map ItemResult.bytes)
+
+/-- Write bytes at several data-block offsets `(db, start, data)`, each as a BLOB
+    (s7commplus `db_write_multi`): per item, `none` or its PLC error. -/
+def writeDbMulti (session : σ) (items : List (UInt16 × UInt32 × ByteArray)) (limits : BatchLimits := {}) :
+    m (σ × List (Option UInt64)) :=
+  ops.writeItems session (items.map fun (db, start, data) =>
+    (ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data))) limits
+
+/-- Read several variables by access area and LID path (s7commplus
+    `read_symbolic_multi`): per variable, its value or its PLC error. -/
+def readSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32))
+    (limits : BatchLimits := {}) : m (σ × List ItemResult) :=
+  ops.readItems session (variables.map fun (area, lids) => ItemAddress.symbolic area lids) limits
+
+/-- Write typed values to several variables by access area and LID path, as s7commplus
+    `write_tags` sends them once it has the PValue type: per variable, `none` or its PLC
+    error. -/
+def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 × Value))
+    (limits : BatchLimits := {}) : m (σ × List (Option UInt64)) :=
+  ops.writeItems session (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
+    limits
+
+/-- The type-info id of the block of each tag in `tags` whose block is not in `roots`
+    yet, in order of first mention, added to `roots`. An unknown block throws. -/
+def tagRoots (blocks : List (UInt32 × String × UInt32)) :
+    σ → List (String × UInt32 × UInt32) → List String → m (σ × List (String × UInt32 × UInt32))
+  | session, roots, [] => pure (session, roots)
+  | session, roots, tag :: rest =>
+    let block := (splitTag tag).1
+    if roots.any (·.1 == block) then tagRoots blocks session roots rest
+    else match blocks.find? (·.2.1 == block) with
+      | none => failW s!"no data block {block}"
+      | some (area, _, _) => do
+        let (session, typeId) ← ops.typeInfoId session area
+        tagRoots blocks session (roots ++ [(block, area, typeId)]) rest
+
+/-- The access area, LID path and software datatype of each tag name,
+    `Block.Member[index]...`, in order. The data-block list and the type information are
+    read once, and each block's type-info id once. An unknown block throws before its
+    type-info id would be read; a name that does not resolve throws after the type
+    information is read, before anything else. -/
+def resolveTagLeaves (session : σ) (tags : List String) :
+    m (σ × List (UInt32 × List UInt32 × UInt8)) := do
+  let (session, blocks) ← ops.listDataBlocks session
+  let (session, roots) ← tagRoots ops blocks session [] tags
+  let (session, types) ← ops.typeInformation session
+  let resolved ← orFailTextW (resolveTagsIn types roots tags)
+  pure (session, resolved)
+
+/-- The access area and LID path of each tag name; see `resolveTagLeaves`. -/
+def resolveTags (session : σ) (tags : List String) : m (σ × List (UInt32 × List UInt32)) := do
+  let (session, leaves) ← ops.resolveTagLeaves session tags
+  pure (session, leaves.map fun (area, lids, _) => (area, lids))
+
+/-- Read several tags by name in as few requests as `limits` allow (s7commplus
+    `read_tags`): per tag, its value or its PLC error. -/
+def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
+    m (σ × List ItemResult) := do
+  let (session, variables) ← ops.resolveTags session tags
+  ops.readSymbolicMulti session variables limits
+
 /-- Write several tags by name from their raw big-endian bytes, in the layout `readTags`
     returns (s7commplus `write_tags`): each in the PValue form of its software datatype.
     Per tag, `none` or its PLC error. A tag without a form, or bytes that do not fit it,
     throws before anything is written. -/
 def writeTags (session : σ) (values : List (String × ByteArray)) (limits : BatchLimits := {}) :
-    IO (σ × List (Option UInt64)) := do
+    m (σ × List (Option UInt64)) := do
   let names := values.map (·.1)
-  let (session, leaves) ← resolveTagLeaves session names
-  match tagWriteValues leaves names (values.map (·.2)) with
-  | .error message => throw <| IO.userError message
-  | .ok variables => writeSymbolicMulti session variables limits
+  let (session, leaves) ← ops.resolveTagLeaves session names
+  let variables ← orFailTextW (tagWriteValues leaves names (values.map (·.2)))
+  ops.writeSymbolicMulti session variables limits
 
 /-- Write typed values to several tags by name, with the PValue type given rather than
     taken from the tag's software datatype: per tag, `none` or its PLC error. -/
 def writeTagsTyped (session : σ) (values : List (String × Value)) (limits : BatchLimits := {}) :
-    IO (σ × List (Option UInt64)) := do
-  let (session, variables) ← resolveTags session (values.map (·.1))
-  writeSymbolicMulti session ((variables.zip values).map fun ((area, lids), (_, value)) =>
-    (area, lids, value)) limits
+    m (σ × List (Option UInt64)) := do
+  let (session, variables) ← ops.resolveTags session (values.map (·.1))
+  ops.writeSymbolicMulti session (typedTagVariables variables values) limits
+
+end SessionOps
+
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- Read the items at `addresses` (`SessionOps.readItems`). -/
+def readItems (session : σ) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
+    IO (σ × List ItemResult) :=
+  (ops σ).readItems session addresses limits
+
+/-- Write values to items (`SessionOps.writeItems`). -/
+def writeItems (session : σ) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  (ops σ).writeItems session items limits
+
+/-- Read several data-block ranges (`SessionOps.readDbMulti`). -/
+def readDbMulti (session : σ) (ranges : List (UInt16 × UInt32 × UInt32)) (limits : BatchLimits := {}) :
+    IO (σ × List (Except UInt64 ByteArray)) :=
+  (ops σ).readDbMulti session ranges limits
+
+/-- Write bytes at several data-block offsets (`SessionOps.writeDbMulti`). -/
+def writeDbMulti (session : σ) (items : List (UInt16 × UInt32 × ByteArray)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  (ops σ).writeDbMulti session items limits
+
+/-- Read several variables by access area and LID path (`SessionOps.readSymbolicMulti`). -/
+def readSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32))
+    (limits : BatchLimits := {}) : IO (σ × List ItemResult) :=
+  (ops σ).readSymbolicMulti session variables limits
+
+/-- Write typed values to several variables (`SessionOps.writeSymbolicMulti`). -/
+def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 × Value))
+    (limits : BatchLimits := {}) : IO (σ × List (Option UInt64)) :=
+  (ops σ).writeSymbolicMulti session variables limits
+
+/-- The access area, LID path and software datatype of each tag name
+    (`SessionOps.resolveTagLeaves`). -/
+def resolveTagLeaves (session : σ) (tags : List String) :
+    IO (σ × List (UInt32 × List UInt32 × UInt8)) :=
+  (ops σ).resolveTagLeaves session tags
+
+/-- The access area and LID path of each tag name (`SessionOps.resolveTags`). -/
+def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) :=
+  (ops σ).resolveTags session tags
+
+/-- Read several tags by name (`SessionOps.readTags`). -/
+def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
+    IO (σ × List ItemResult) :=
+  (ops σ).readTags session tags limits
+
+/-- Write several tags by name from their raw bytes (`SessionOps.writeTags`). -/
+def writeTags (session : σ) (values : List (String × ByteArray)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  (ops σ).writeTags session values limits
+
+/-- Write typed values to several tags by name (`SessionOps.writeTagsTyped`). -/
+def writeTagsTyped (session : σ) (values : List (String × Value)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  (ops σ).writeTagsTyped session values limits
 
 end PlcSession
 
