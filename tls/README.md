@@ -14,8 +14,9 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
 - `LeanS7CommPlusTls/Engine.lean`: the engine over tls13-lean's client. The PLC carries
   TLS records in COTP data units after InitSSL, so the engine does not own the socket:
   it is fed the records the PLC sent and drained of the records to send.
-- `LeanS7CommPlusTls/Client.lean`: InitSSL, the handshake, CreateObject, SetupSession and
-  V2 requests with IntegrityIds (`Session.sendV2` in the library, which is proved), and
+- `LeanS7CommPlusTls/Client.lean`: InitSSL, the handshake, then CreateObject, SetupSession
+  and V2 requests with IntegrityIds through the library's `openTlsSessionW`,
+  `tlsPlainStepW` and `tlsStepReplyW` (proved on a trace in `TlsSessionIO`), and
   the password legitimation (`TlsClient.authenticate`, over the library's
   `LeanS7CommPlus.legitimate`).
 - `TlsCliMain.lean`: `s7commplus-lean-tls-cli`.

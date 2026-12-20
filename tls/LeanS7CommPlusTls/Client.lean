@@ -93,32 +93,21 @@ def TlsClient.roundTrip (client : TlsClient) (frame : ByteArray) : IO ByteArray 
   throw <| IO.userError "no whole reply within 4096 data units"
 
 /-- One request in the session phases before the IntegrityIds (V1 or V2 frame, plain
-    session send): the reply payload. -/
+    session send): the reply payload (`tlsPlainStepW`, proved in `TlsSessionIO`). -/
 def TlsClient.plainStep (client : TlsClient) (request : Request)
     (sessionId : ByteArray → Option UInt32 := fun _ => none) : IO (TlsClient × ByteArray) := do
-  let some (frame, header, sent) := client.session.send request
-    | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
-  let (_, message) ← orFail "reply frame" (dropSystemEvents (← client.roundTrip frame) >>= reassemble)
-  let (reply, payload) ← orFail "reply header" (splitResponse message)
-  let some session := sent.receive request header reply (sessionId payload)
-    | throw <| IO.userError s!"reply {reply.function} does not answer request {header.function}"
+  let (session, payload) ← tlsPlainStepW client.roundTrip client.session request sessionId
   pure ({ client with session }, payload)
 
 /-- One request with an IntegrityId in a V2 frame (`Session.sendV2`): the reply's
     function (the request's, or the generic error) and payload. A read reply must carry
     the request's id plus its sequence number (`tlsReplyIntegrityId`), from a controller
-    and from the s7commplus emulator since gijzelaerr/s7commplus-python#288. -/
+    and from the s7commplus emulator since gijzelaerr/s7commplus-python#288
+    (`tlsStepReplyW`, proved in `TlsSessionIO`). -/
 def TlsClient.stepReply (client : TlsClient) (request : Request) : IO (TlsClient × UInt16 × ByteArray) := do
-  let some (frame, header, sent, counters) := client.session.sendV2 client.counters request
-    | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
-  let (_, message) ← orFail "reply frame" (dropSystemEvents (← client.roundTrip frame) >>= reassemble)
-  let (reply, payload) ← orFail "reply header" (splitResponse message)
-  let expected := tlsReplyIntegrityId request (client.counters.next request.function).1 header.sequence
-  if let .error message := checkReplyTo request expected reply payload then
-    throw <| IO.userError message
-  let some session := sent.receive request header reply none
-    | throw <| IO.userError s!"reply {reply.function} does not answer request {header.function}"
-  pure ({ client with session, counters }, reply.function, payload)
+  let (session, counters, function, payload) ←
+    tlsStepReplyW client.roundTrip client.session client.counters request
+  pure ({ client with session, counters }, function, payload)
 
 /-- One request with an IntegrityId in a V2 frame: the reply payload. -/
 def TlsClient.step (client : TlsClient) (request : Request) : IO (TlsClient × ByteArray) := do
@@ -185,21 +174,12 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
       pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))
     catch _ => pure none
   let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret, peer }
-  let (client, payload) ← client.plainStep .createObject fun payload =>
-    match decodeCreateObjectReply payload with
-    | .ok reply => some reply.sessionId
-    | .error _ => none
-  let reply ← createObjectReply payload
-  if reply.returnValue &&& 0x8000 != 0 then
-    throw <| IO.userError s!"CreateObject failed with return value {showCode reply.returnValue}"
-  let (client, setupReply) ← client.plainStep (.setupSession reply.serverSessionVersion)
-  Client.checkSetupReply setupReply
-  let (client, levelReply) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
-  -- A level the PLC does not report is `none`, as in s7commplus; only a legitimation
-  -- needs it.
+  -- CreateObject, SetupSession and the protection-level read s7commplus sends
+  -- (`openTlsSessionW`, proved in `TlsSessionIO`).
+  let opened ← openTlsSessionW client.roundTrip client.session
   let client := { client with
-    serverSessionVersion := reply.serverSessionVersion,
-    protectionLevel := (decodeProtectionLevel levelReply).toOption }
+    session := opened.session, counters := opened.counters,
+    serverSessionVersion := opened.serverSessionVersion, protectionLevel := opened.protectionLevel }
   let description ← engine.description
   match password with
   | none => pure (client, description, none)

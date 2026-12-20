@@ -980,6 +980,23 @@ browsing, comments, identification, subscriptions, alarms and reconnecting never
 `--allow-control` (`CliAssurance.parseCommand_allowControl`). The `comments` command is one
 EXPLORE (`MultiIO.explore_sent`) and the proved comment resolution.
 
+### The session inside TLS
+
+Modules: `LeanS7CommPlus.TlsSession`, `LeanS7CommPlus.TlsSessionIO`.
+
+The `tls/` package opens and runs its session with `openTlsSessionW`, `tlsPlainStepW` and
+`tlsStepReplyW`, written over any round trip that sends one plaintext frame through the
+TLS engine and returns the next whole message. On a trace, a step sends the frame
+`Session.send` or `Session.sendV2` encodes, once, whatever comes back
+(`TlsSessionIO.plainStep_sends`, `TlsSessionIO.stepReply_sends`); a successful one returns
+what `tlsPlainReply` or `tlsKeyedReply` makes of one message, so only a reply that answers
+the request and, for a read, carries the expected IntegrityId (`TlsSessionIO.plainStep_ok`,
+`TlsSessionIO.stepReply_ok`). Opening the session sends exactly CreateObject, SetupSession
+with the ServerSessionVersion of an accepted CreateObject reply, and the protection-level
+read with the first IntegrityId (`TlsSessionIO.openTls_ok`). The legitimation over TLS
+sends its requests through the same step (`legitimate`, above). The TLS records, the
+handshake and the certificate pin are tls13-lean's and are trusted here.
+
 ## Fixtures
 
 Every frame of a real CPU 1214C V4.2.2 session (`fixtures/`) decodes and re-encodes byte
@@ -1002,6 +1019,7 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   (`ProbeIO.probe_ok`), subscriptions, alarms and the operating-state change
   (`SubscriptionIO.trySubscribe_ok`, `SubscriptionIO.receiveNotification_sends`,
   `SubscriptionIO.setOperatingState_ok`), and what the CLI's commands can change
-  (`CliAssurance.runCommand_withoutControl`). The `tls/` package's session setup is not, and
-  reads controller bytes only through the pure decoders above. The sockets and the
+  (`CliAssurance.runCommand_withoutControl`), and the session inside TLS
+  (`TlsSessionIO.openTls_ok`). The TLS records, handshake and certificate check of
+  tls13-lean are trusted. The sockets and the
   random source are trusted.
