@@ -31,9 +31,8 @@ makes of that request), and what the result was made of:
   so the qualifier form and the frame overhead the batches are planned with do not change
   between requests.
 
-What is not covered here: the operations that wait on the clock or on notifications
-(`PlcSession.setOperatingState`, subscriptions and alarms), the comments, and the TLS
-client's exchanges.
+Subscriptions, alarms and the operating-state change are in `SubscriptionIO`. Not covered
+here: the comments and the TLS client's exchanges.
 -/
 
 namespace LeanS7CommPlus

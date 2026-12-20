@@ -81,8 +81,9 @@ and to return only what `Client.acceptReply` makes of the reply to that request'
 sequence number. The single-request operations ([OperationsIO](../../LeanS7CommPlus/OperationsIO.lean))
 and the SessionKey setup ([SessionKeyIO](../../LeanS7CommPlus/SessionKeyIO.lean)) are done too,
 and so are the batch, tag and identification operations ([MultiIO](../../LeanS7CommPlus/MultiIO.lean)).
-Left: comments, subscriptions, alarms, waiting for an operating state, key probing across
-connections, the TLS setup and the CLI.
+Key probing across connections is done ([ProbeIO](../../LeanS7CommPlus/ProbeIO.lean)).
+Subscriptions, alarms and operating-state changes are done ([SubscriptionIO](../../LeanS7CommPlus/SubscriptionIO.lean)).
+Left: comments, the TLS setup and the CLI.
 
 **Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
 pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers

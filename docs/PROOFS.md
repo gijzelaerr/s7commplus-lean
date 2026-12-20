@@ -727,6 +727,40 @@ only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup 
 two legitimation requests exactly when a password is given, the protection-level read), in
 that order, and no other frame.
 
+### Subscriptions, alarms and operating-state changes
+
+The plain client's subscription and alarm operations are written over any `Wire`
+(`Client.trySubscribeW`, `Client.receiveNotificationW` and the others), and the
+operating-state change on `SessionOps` with any `Clock`; the IO versions run them on the
+client's socket and the system clock. Waiting for a notification takes at most
+`maxNotificationRounds` rounds of one frame each, and the operating-state polls at most
+`timeoutMs / pollMs + 2`, bounds a session does not reach. [SubscriptionIO](../LeanS7CommPlus/SubscriptionIO.lean)
+runs them on a trace. `SubscriptionIO.trySubscribe_ok`: a subscription the client refuses
+itself (`Client.subscriptionRequest`) sends nothing; otherwise its CreateObject is the only
+request, and `SubscriptionIO.acceptSubscription_ok`: it is registered only under the object id
+of an accepted reply. `SubscriptionIO.unsubscribe_ok`, `SubscriptionIO.subscribeAlarms_ok`,
+`SubscriptionIO.unsubscribeAlarms_ok`, `SubscriptionIO.readAlarms_ok`: one request each, and a
+subscription is forgotten only after a DeleteObject reply with return value 0.
+`SubscriptionIO.receiveNotification_sends`, `SubscriptionIO.receiveAlarmNotification_sends`:
+waiting for a notification, whatever arrives and however it ends, sends nothing but credit
+updates, at most one per round. `SubscriptionIO.resubscribe_sends`: re-creating the remembered
+subscriptions sends nothing but subscription CreateObjects, at most one each.
+`SubscriptionIO.setOperatingState_ok`: a change that succeeds sent the state read (when it
+waits), the one operating-state request, answered with return value 0, then nothing but reads
+of the CPU's state.
+
+### Probing bundled keys
+
+`Client.openWithCandidates` (a CPU that advertises no key, probed with the bundled S7-1500
+keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
+runs it on a log of keys tried and connections closed and opened, with every attempt's outcome
+an arbitrary function of what happened before. `ProbeIO.probe_log`: every run does a prefix of
+`ProbeIO.probeAll`, so the keys go in the given order, each at most once, and each key after
+the first only on a fresh connection after the one before was closed. `ProbeIO.probe_ok`: a run
+that succeeds stopped at the first accepted key and returns what that key's setup gave.
+`ProbeIO.probe_refused`: when every key is refused, every key is tried once and the run fails
+with `refusedEveryKey`.
+
 ### Session payloads, characterised
 
 Plan phase 8d. `decodeSecurityKey_canonical`: an
@@ -949,7 +983,8 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup
   (`ClientIO.openPlain_ok`), the SessionKey setup (`SessionKeyIO.openSessionKey_ok`) and the
   batch, tag and identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`,
-  `MultiIO.readIdentification_ok`). The comments, subscriptions, alarms, waiting for an
-  operating state, the key probing across connections, the `tls/` package and the CLI are
-  not, and read controller bytes only through the pure decoders above. The sockets and the
+  `MultiIO.readIdentification_ok`), and the key probing across connections
+  (`ProbeIO.probe_ok`), subscriptions, alarms and the operating-state change
+  (`SubscriptionIO.trySubscribe_ok`, `SubscriptionIO.receiveNotification_sends`,
+  `SubscriptionIO.setOperatingState_ok`). The comments, the `tls/` package and the CLI are not, and read controller bytes only through the pure decoders above. The sockets and the
   random source are trusted.
