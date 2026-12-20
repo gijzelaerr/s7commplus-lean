@@ -227,46 +227,86 @@ def upperHex (value : Nat) : String :=
 def accessSequence (area : UInt32) (lids : List UInt32) : String :=
   ".".intercalate ((area :: lids).map fun value => upperHex value.toNat)
 
-namespace PlcSession
+/-- A tag name split at its first dot: the block, and the name below it. -/
+def splitTag (tag : String) : String × String :=
+  match tag.splitOn "." with
+  | block :: rest => (block, ".".intercalate rest)
+  | [] => ("", "")
 
-variable {σ : Type} [PlcSession σ]
+/-- The roots `allLeaves` lists leaves of, from the type-info id read for each block:
+    a block whose read failed or gave id 0 is left out. -/
+def leafRoot (roots : List (String × UInt32 × UInt32)) (name : String) (area : UInt32)
+    (result : Except String UInt32) : List (String × UInt32 × UInt32) :=
+  match result with
+  | .ok typeId => if typeId != 0 then roots ++ [(name, area, typeId)] else roots
+  | .error _ => roots
+
+/-- Every leaf below `roots`, each name prefixed with its block's. -/
+def rootLeaves (types : List TypeObject) (roots : List (String × UInt32 × UInt32)) :
+    List (String × UInt32 × Leaf) :=
+  roots.flatMap fun (name, area, typeId) =>
+    (leaves types typeId).map fun leaf => (name, area, { leaf with name := name ++ leaf.name })
+
+namespace SessionOps
+
+variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] (ops : SessionOps σ m)
 
 /-- The access area, type-info id and type objects for a data block's name. -/
-def symbolTable (session : σ) (block : String) : IO (σ × UInt32 × UInt32 × List TypeObject) := do
-  let (session, blocks) ← listDataBlocks session
+def symbolTable (session : σ) (block : String) : m (σ × UInt32 × UInt32 × List TypeObject) := do
+  let (session, blocks) ← ops.listDataBlocks session
   let some (area, _, _) := blocks.find? (·.2.1 == block)
-    | throw <| IO.userError s!"no data block {block}"
-  let (session, typeId) ← typeInfoId session area
-  let (session, types) ← typeInformation session
+    | failW s!"no data block {block}"
+  let (session, typeId) ← ops.typeInfoId session area
+  let (session, types) ← ops.typeInformation session
   pure (session, area, typeId, types)
+
+/-- The type-info id of each block in `blocks` with a number and an area, in order,
+    added to `roots` (`leafRoot`). -/
+def leafRoots : σ → List (String × UInt32 × UInt32) → List (UInt32 × String × UInt32) →
+    m (σ × List (String × UInt32 × UInt32))
+  | session, roots, [] => pure (session, roots)
+  | session, roots, (area, name, number) :: rest =>
+    if number == 0 || area == 0 then leafRoots session roots rest
+    else do
+      let (session, result) ← ops.typeInfoIdResult session area
+      leafRoots session (leafRoot roots name area result) rest
 
 /-- Every leaf of every data block, as s7commplus `browse()` lists them (data blocks
     only): block name and leaf, access area, LIDs, software datatype. A block whose LID 1
     the controller does not give is left out, as s7commplus does. -/
-def allLeaves (session : σ) : IO (σ × List (String × UInt32 × Leaf)) := do
-  let (first, blocks) ← listDataBlocks session
-  let mut session := first
-  let mut roots : Array (String × UInt32 × UInt32) := #[]
-  for (area, name, number) in blocks do
-    if number == 0 || area == 0 then continue
-    let (next, result) ← typeInfoIdResult session area
-    session := next
-    if let .ok typeId := result then
-      if typeId != 0 then roots := roots.push (name, area, typeId)
-  let (last, types) ← typeInformation session
-  pure (last, roots.toList.flatMap fun (name, area, typeId) =>
-    (leaves types typeId).map fun leaf => (name, area, { leaf with name := name ++ leaf.name }))
+def allLeaves (session : σ) : m (σ × List (String × UInt32 × Leaf)) := do
+  let (session, blocks) ← ops.listDataBlocks session
+  let (session, roots) ← leafRoots ops session [] blocks
+  let (session, types) ← ops.typeInformation session
+  pure (session, rootLeaves types roots)
 
 /-- Read a tag by name, `Block.Member[index]...`: the block's type information gives the
     LID path (`resolveName`), then a symbolic read. -/
-def readTag (session : σ) (tag : String) : IO (σ × Value) := do
-  let (block, name) := match tag.splitOn "." with
-    | block :: rest => (block, ".".intercalate rest)
-    | [] => ("", "")
-  let (session, area, typeId, types) ← symbolTable session block
+def readTag (session : σ) (tag : String) : m (σ × Value) := do
+  let (block, name) := splitTag tag
+  let (session, area, typeId, types) ← ops.symbolTable session block
   match resolveName types typeId name with
-  | .ok lids => readSymbolic session area lids
-  | .error message => throw <| IO.userError message
+  | .ok lids => ops.readSymbolic session area lids
+  | .error message => failW message
+
+end SessionOps
+
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- The access area, type-info id and type objects for a data block's name
+    (`SessionOps.symbolTable`). -/
+def symbolTable (session : σ) (block : String) : IO (σ × UInt32 × UInt32 × List TypeObject) :=
+  (ops σ).symbolTable session block
+
+/-- Every leaf of every data block (`SessionOps.allLeaves`). -/
+def allLeaves (session : σ) : IO (σ × List (String × UInt32 × Leaf)) :=
+  (ops σ).allLeaves session
+
+/-- Read a tag by name (`SessionOps.readTag`). -/
+def readTag (session : σ) (tag : String) : IO (σ × Value) :=
+  (ops σ).readTag session tag
 
 end PlcSession
 

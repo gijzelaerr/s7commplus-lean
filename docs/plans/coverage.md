@@ -79,8 +79,10 @@ Status: the request path is done ([ClientIO](../../LeanS7CommPlus/ClientIO.lean)
 request goes through `Client.exchangeW`, which is proved to send the prepared frame once
 and to return only what `Client.acceptReply` makes of the reply to that request's
 sequence number. The single-request operations ([OperationsIO](../../LeanS7CommPlus/OperationsIO.lean))
-and the SessionKey setup ([SessionKeyIO](../../LeanS7CommPlus/SessionKeyIO.lean)) are done too.
-Left: the multi-request operations, key probing across connections and the TLS setup.
+and the SessionKey setup ([SessionKeyIO](../../LeanS7CommPlus/SessionKeyIO.lean)) are done too,
+and so are the batch, tag and identification operations ([MultiIO](../../LeanS7CommPlus/MultiIO.lean)).
+Left: comments, subscriptions, alarms, waiting for an operating state, key probing across
+connections, the TLS setup and the CLI.
 
 **Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
 pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers

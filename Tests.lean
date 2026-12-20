@@ -3012,9 +3012,9 @@ def testTypedWrites : IO Unit := do
   check (encoded 7 (hexBytes "0102") == none) "a DINT needs four bytes"
   check (encoded 17 (hexBytes "00") == none) "a STRUCT has no write form"
   check (writeForm 67 == none) "a DTL has no write form: it is written member by member"
-  check ((PlcSession.tagWriteValues [(0x8A0E0001, [1], 7)] ["DB.x"] [hexBytes "0102"]).toOption.isNone)
+  check ((tagWriteValues [(0x8A0E0001, [1], 7)] ["DB.x"] [hexBytes "0102"]).toOption.isNone)
     "bytes that do not fit the form stop the batch"
-  check ((PlcSession.tagWriteValues [(0x8A0E0001, [1], 7), (0x8A0E0001, [2], 3)] ["DB.x", "DB.c"]
+  check ((tagWriteValues [(0x8A0E0001, [1], 7), (0x8A0E0001, [2], 3)] ["DB.x", "DB.c"]
       [hexBytes "00000001", hexBytes "41"]).toOption ==
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"

@@ -1443,6 +1443,8 @@ structure SessionOps (σ : Type) (m : Type → Type) where
   getVariable : σ → UInt32 → UInt32 → m (σ × ByteArray)
   setVariable : σ → UInt32 → UInt32 → ByteArray → m (σ × ByteArray)
   qualifierForm : σ → QualifierForm
+  /-- Bytes this session's request frames add to a payload, for planning batches. -/
+  frameOverhead : σ → Nat
 
 /-- A session's operations in `IO`. -/
 def PlcSession.ops (σ : Type) [PlcSession σ] : SessionOps σ IO where
@@ -1452,6 +1454,7 @@ def PlcSession.ops (σ : Type) [PlcSession σ] : SessionOps σ IO where
   getVariable := PlcSession.getVariable
   setVariable := PlcSession.setVariable
   qualifierForm := PlcSession.qualifierForm
+  frameOverhead := PlcSession.frameOverhead
 
 section Wire
 variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
@@ -1464,6 +1467,7 @@ def Client.wireOps (wire : Wire m) : SessionOps Client m where
   getVariable := fun client objectId address => client.stepW wire (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.stepW wire (.setVariableOf objectId address value)
   qualifierForm := Client.qualifierForm
+  frameOverhead := Client.frameOverhead
 
 end Wire
 
@@ -1527,6 +1531,41 @@ def typeInfoIdOf (accessArea : UInt32) (result : Except String Value) : Except S
   result.bind fun
     | .scalar (.rid id) => .ok id
     | _ => .error s!"LID 1 of access area {accessArea} is not a RID"
+
+/-- What `SessionOps.readImRecord` makes of one I&M read: the record's bytes when it is a
+    BLOB, `none` when the controller refused it. -/
+def imRecordOf (address : UInt32) : Option (UInt8 × ByteArray) → Except String (Option ByteArray)
+  | none => .ok none
+  | some (datatype, data) =>
+    if datatype = DataType.blob then .ok (some data)
+    else .error s!"I&M record {address} is not a BLOB (datatype {datatype})"
+
+/-- What `SessionOps.readIdentification` makes of the module-name read: the text of a
+    WString, `none` when the controller refused it or it is not UTF-8. -/
+def moduleNameOf : Option (UInt8 × ByteArray) → Except String (Option String)
+  | none => .ok none
+  | some (datatype, text) =>
+    if datatype = DataType.wstring then .ok (String.fromUTF8? text)
+    else .error s!"the module name is not a WString (datatype {datatype})"
+
+/-- One I&M record decoded, or `none` when it was not read. -/
+def imRecordValue {α : Type} (what : String) (record : Option ByteArray)
+    (decode : ByteArray → Except DecodeError α) : Except String (Option α) :=
+  match record with
+  | none => .ok none
+  | some data => match decode data with
+    | .ok value => .ok (some value)
+    | .error error => .error s!"{what}: {reprStr error}"
+
+/-- The identification of the I&M records read and the module name. -/
+def identificationOf (im0 im1 im2 im3 : Option ByteArray) (moduleName : Option String) :
+    Except String Identification := do
+  pure {
+    im0 := ← imRecordValue "I&M0" im0 decodeIm0,
+    im1 := ← imRecordValue "I&M1" im1 (decodeImText im1BlockType im1Widths),
+    im2 := ← imRecordValue "I&M2" im2 (decodeImText im2BlockType im2Widths),
+    im3 := ← imRecordValue "I&M3" im3 (decodeImText im3BlockType im3Widths),
+    moduleName }
 
 namespace SessionOps
 
@@ -1606,39 +1645,23 @@ def readVariableOrRefused (session : σ) (objectId address : UInt32) :
   let value ← orFailTextW (variableOrRefused payload)
   pure (session, value)
 
+/-- One I&M record of object 49: its bytes, or `none` when the controller refused it. -/
+def readImRecord (session : σ) (address : UInt32) : m (σ × Option ByteArray) := do
+  let (session, value) ← ops.readVariableOrRefused session imDataObject address
+  let record ← orFailTextW (imRecordOf address value)
+  pure (session, record)
+
 /-- The CPU's identification: the I&M0 to I&M3 records of object 49, then the module name
     of theCPUcommon. A read the controller refused is `none`. -/
 def readIdentification (session : σ) : m (σ × Identification) := do
-  let record (session : σ) (address : UInt32) : m (σ × Option ByteArray) := do
-    let (session, value) ← ops.readVariableOrRefused session imDataObject address
-    match value with
-    | none => pure (session, none)
-    | some (datatype, data) =>
-      if datatype = DataType.blob then pure (session, some data)
-      else failW s!"I&M record {address} is not a BLOB (datatype {datatype})"
-  let (session, im0) ← record session im0Address
-  let (session, im1) ← record session im1Address
-  let (session, im2) ← record session im2Address
-  let (session, im3) ← record session im3Address
+  let (session, im0) ← ops.readImRecord session im0Address
+  let (session, im1) ← ops.readImRecord session im1Address
+  let (session, im2) ← ops.readImRecord session im2Address
+  let (session, im3) ← ops.readImRecord session im3Address
   let (session, name) ← ops.readVariableOrRefused session cpuCommonObject moduleNameAddress
-  let moduleName ← match name with
-    | none => pure none
-    | some (datatype, text) =>
-      if datatype = DataType.wstring then pure (String.fromUTF8? text)
-      else failW s!"the module name is not a WString (datatype {datatype})"
-  let decode {α : Type} (what : String) (r : Option ByteArray) (f : ByteArray → Except DecodeError α) :
-      m (Option α) :=
-    match r with
-    | none => pure none
-    | some data => match f data with
-      | .ok v => pure (some v)
-      | .error error => failW s!"{what}: {reprStr error}"
-  pure (session, {
-    im0 := ← decode "I&M0" im0 decodeIm0,
-    im1 := ← decode "I&M1" im1 (decodeImText im1BlockType im1Widths),
-    im2 := ← decode "I&M2" im2 (decodeImText im2BlockType im2Widths),
-    im3 := ← decode "I&M3" im3 (decodeImText im3BlockType im3Widths),
-    moduleName })
+  let moduleName ← orFailTextW (moduleNameOf name)
+  let identification ← orFailTextW (identificationOf im0 im1 im2 im3 moduleName)
+  pure (session, identification)
 
 /-- The PLC clock in nanoseconds since 1970-01-01 UTC (s7commplus `get_plc_datetime()`). -/
 def readClock (session : σ) : m (σ × UInt64) := do

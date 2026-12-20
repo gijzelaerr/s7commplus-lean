@@ -698,6 +698,24 @@ write returns only when the reply's return value is zero and it names no item er
 `OperationsIO.readClock_ok`, `OperationsIO.setClock_ok`: the result is what the operation's
 pure reader makes of the reply of its one step.
 
+The operations that take several requests (`SessionOps.readItems`, `writeItems`, the
+batch operations on them, `resolveTagLeaves`, `readTags`, `writeTags`, `writeTagsTyped`,
+`symbolTable`, `readTag`, `allLeaves`, `readIdentification`) are written once for any monad
+too; [MultiIO](../LeanS7CommPlus/MultiIO.lean) runs them on a trace and says, for a run that
+succeeds, exactly which requests went out, in order, each as the frame `Client.prepare`
+makes of it. `MultiIO.readItems_ok`, `MultiIO.writeItems_ok`: a batch sends the planned
+requests (`planReads`, `planWrites`) for the session's qualifier form and frame overhead and
+nothing else, and no write reply refused its request as a whole. `MultiIO.resolveTagLeaves_ok`:
+resolving tag names sends the data-block list, one read of LID 1 per distinct block in order
+of first mention (`MultiIO.tagRootAreas`), and the type information. `MultiIO.readTags_ok`,
+`MultiIO.writeTags_ok`, `MultiIO.writeTagsTyped_ok`: the resolution, then the planned batch
+of the resolved variables; a write by raw bytes writes only the values `tagWriteValues` gave.
+`MultiIO.readTag_ok`, `MultiIO.allLeaves_ok`: the tag list reads LID 1 of exactly the listed
+blocks with a number and an area (`MultiIO.leafRootAreas`). `MultiIO.readIdentification_ok`:
+the five GetVarSubstreamed requests of `MultiIO.identificationRequests`, in order. Each run
+keeps the session plain or keyed (`MultiIO.SameKind`), so every batch request is planned
+with the form and overhead of the session it is sent on.
+
 `Client.openSessionKey` is `Client.openSessionKeyW` with draws from the system's random
 source; [SessionKeyIO](../LeanS7CommPlus/SessionKeyIO.lean) runs it on a trace with any draws
 that send nothing. `SessionKeyIO.setupSessionKey_ok`: the first frame is the input client's
@@ -929,8 +947,9 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup
-  (`ClientIO.openPlain_ok`) and the SessionKey setup (`SessionKeyIO.openSessionKey_ok`). The
-  multi-request operations (tags, identification, comments, subscriptions, alarms, waiting
-  for an operating state), the key probing across connections, the `tls/` package and the
-  CLI are not, and read controller bytes only through the pure decoders above. The sockets
-  and the random source are trusted.
+  (`ClientIO.openPlain_ok`), the SessionKey setup (`SessionKeyIO.openSessionKey_ok`) and the
+  batch, tag and identification operations (`MultiIO.readTags_ok`, `MultiIO.writeTags_ok`,
+  `MultiIO.readIdentification_ok`). The comments, subscriptions, alarms, waiting for an
+  operating state, the key probing across connections, the `tls/` package and the CLI are
+  not, and read controller bytes only through the pure decoders above. The sockets and the
+  random source are trusted.
