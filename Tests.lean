@@ -677,6 +677,13 @@ def testBlockProperties : IO Unit := do
   check (collectDataBlocks [.objectStart 3 0 0 0 0, .objectStart 0x8A0E014D 4600 0 0 0,
       .attribute 2521 (.scalar (.uint 333)), .objectEnd, .objectEnd] 0 none == [(0x8A0E014D, "", 333)])
     "collectDataBlocks lists a technology object's DB"
+  -- s7commplus typeinfo.SUPPORTED_SOFTDATATYPES
+  let browsed : List Nat := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 19, 20, 22, 40, 48, 49, 50, 51, 52, 53, 54,
+    55, 61, 62, 64, 65, 66, 128, 129, 130, 134, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 160,
+    161, 162, 163, 164, 168, 169, 170, 171, 173, 174, 175, 192, 193, 195, 196, 197, 200, 201, 208, 209, 210]
+  check ((List.range 256).all fun c => isBrowsedType (UInt8.ofNat c) == browsed.contains c) "browsed software datatypes"
+  check (processAreaRoots.map (·.1) == ["IArea", "QArea", "MArea", "S7Timers", "S7Counters"] &&
+    processAreaRoots.map (·.2.2) == [0x90010000, 0x90020000, 0x90030000, 0x90050000, 0x90060000]) "process areas"
   -- Only the block's own attributes count, the first of two, and only in an accepted form.
   let items : List Item :=
     [.objectStart 0x8A0E0034 2574 0 0 0, .objectStart 1 2 0 0 0,

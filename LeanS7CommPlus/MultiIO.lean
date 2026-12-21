@@ -652,7 +652,7 @@ theorem allLeaves_ok {client next : Client} {leaves : List (String × UInt32 × 
       SentRequests t t'
         ([dataBlocksRequest] ++ (leafRootAreas blocks).map (typeInfoRequest client.qualifierForm) ++
           [typeInformationRequest]) ∧
-      SameKind client next ∧ leaves = rootLeaves types roots := by
+      SameKind client next ∧ leaves = rootLeaves types (roots ++ processAreaRoots) := by
   unfold SessionOps.allLeaves at h
   obtain ⟨⟨c₁, blocks⟩, t₁, h₁, h₂⟩ := bind_ok h
   obtain ⟨⟨c₂, roots⟩, t₂, h₃, h₄⟩ := bind_ok h₂
