@@ -58,6 +58,9 @@ import LeanS7CommPlus.Batch
 import LeanS7CommPlus.Multi
 import LeanS7CommPlus.MultiAssurance
 import LeanS7CommPlus.Cli
+import LeanS7CommPlus.CliAssurance
+import LeanS7CommPlus.TlsSession
+import LeanS7CommPlus.TlsSessionIO
 import LeanS7CommPlus.Subscription
 import LeanS7CommPlus.SubscriptionRegistry
 import LeanS7CommPlus.TypedWrite

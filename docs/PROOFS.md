@@ -965,6 +965,38 @@ SIPLUS RAIL and the other order numbers alike) and the firmware from its last.
 `legitimate_omsSecret_after_response`: once a new-mode answer was sent, the OMS secret
 rolls whether the PLC accepted or refused it, as the PLC's own key does.
 
+### What the command-line clients change
+
+Module: `LeanS7CommPlus.CliAssurance`.
+
+Both command-line clients run their commands with `Cli.runCommandW`, written once over a
+session's operations, a clock and output in any monad (`Cli.CliOps`); `runCommand` runs it
+in `IO`. A command that does not change the controller (anything but `write`,
+`write-multi`, `write-lids-multi`, `write-tags`, `set-clock` and `set-operating-state`) runs
+exactly the same when the session's writes and SetVariable of another object are replaced
+by failures that send nothing (`CliAssurance.runCommand_withoutControl`): reading,
+browsing, comments, identification, subscriptions, alarms and reconnecting never use them.
+`set-clock` and `set-operating-state` are parsed only from arguments that end with
+`--allow-control` (`CliAssurance.parseCommand_allowControl`). The `comments` command is one
+EXPLORE (`MultiIO.explore_sent`) and the proved comment resolution.
+
+### The session inside TLS
+
+Modules: `LeanS7CommPlus.TlsSession`, `LeanS7CommPlus.TlsSessionIO`.
+
+The `tls/` package opens and runs its session with `openTlsSessionW`, `tlsPlainStepW` and
+`tlsStepReplyW`, written over any round trip that sends one plaintext frame through the
+TLS engine and returns the next whole message. On a trace, a step sends the frame
+`Session.send` or `Session.sendV2` encodes, once, whatever comes back
+(`TlsSessionIO.plainStep_sends`, `TlsSessionIO.stepReply_sends`); a successful one returns
+what `tlsPlainReply` or `tlsKeyedReply` makes of one message, so only a reply that answers
+the request and, for a read, carries the expected IntegrityId (`TlsSessionIO.plainStep_ok`,
+`TlsSessionIO.stepReply_ok`). Opening the session sends exactly CreateObject, SetupSession
+with the ServerSessionVersion of an accepted CreateObject reply, and the protection-level
+read with the first IntegrityId (`TlsSessionIO.openTls_ok`). The legitimation over TLS
+sends its requests through the same step (`legitimate`, above). The TLS records, the
+handshake and the certificate pin are tls13-lean's and are trusted here.
+
 ## Fixtures
 
 Every frame of a real CPU 1214C V4.2.2 session (`fixtures/`) decodes and re-encodes byte
@@ -986,5 +1018,8 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   `MultiIO.readIdentification_ok`), and the key probing across connections
   (`ProbeIO.probe_ok`), subscriptions, alarms and the operating-state change
   (`SubscriptionIO.trySubscribe_ok`, `SubscriptionIO.receiveNotification_sends`,
-  `SubscriptionIO.setOperatingState_ok`). The comments, the `tls/` package and the CLI are not, and read controller bytes only through the pure decoders above. The sockets and the
+  `SubscriptionIO.setOperatingState_ok`), and what the CLI's commands can change
+  (`CliAssurance.runCommand_withoutControl`), and the session inside TLS
+  (`TlsSessionIO.openTls_ok`). The TLS records, handshake and certificate check of
+  tls13-lean are trusted. The sockets and the
   random source are trusted.

@@ -83,7 +83,8 @@ and the SessionKey setup ([SessionKeyIO](../../LeanS7CommPlus/SessionKeyIO.lean)
 and so are the batch, tag and identification operations ([MultiIO](../../LeanS7CommPlus/MultiIO.lean)).
 Key probing across connections is done ([ProbeIO](../../LeanS7CommPlus/ProbeIO.lean)).
 Subscriptions, alarms and operating-state changes are done ([SubscriptionIO](../../LeanS7CommPlus/SubscriptionIO.lean)).
-Left: comments, the TLS setup and the CLI.
+What the CLI's commands can change on the controller is done ([CliAssurance](../../LeanS7CommPlus/CliAssurance.lean)); the comments command is one proved EXPLORE.
+The session inside TLS is done ([TlsSessionIO](../../LeanS7CommPlus/TlsSessionIO.lean)); the TLS records, handshake and certificate pin stay tls13-lean's.
 
 **Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
 pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers
