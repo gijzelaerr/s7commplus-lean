@@ -1362,7 +1362,8 @@ theorem decodeName_utf8 (text : String) (h : (0 : UInt8) ∉ text.toUTF8.toList)
   rw [decodeName_of_valid _ h text.isValidUTF8]
   rfl
 
-/-- Each data-block object (class 2574) of a tree, with its name and block number. Only
+/-- Each data-block object (class 2574, or 4600 for a technology object's DB, as
+    `ProgramObject.isDataBlock`) of a tree, with its name and block number. Only
     the block object's own attributes count: an instance data block holds nested objects
     with names of their own. `depth` is the number of open objects; `current` the open
     data block and the depth it opened at. -/
@@ -1370,6 +1371,9 @@ def collectDataBlocks : List Item → Nat → Option (Nat × UInt32 × String ×
     List (UInt32 × String × UInt32)
   | [], _, _ => []
   | .objectStart relationId 2574 _ _ _ :: rest, depth, none =>
+    collectDataBlocks rest (depth + 1) (some (depth + 1, relationId, "", 0))
+  -- a technology object's DB, such as the SpeedAxis in DB 333 of a CPU 1512SP F-1 PN FW V4.1.6
+  | .objectStart relationId 4600 _ _ _ :: rest, depth, none =>
     collectDataBlocks rest (depth + 1) (some (depth + 1, relationId, "", 0))
   | .objectStart .. :: rest, depth, current => collectDataBlocks rest (depth + 1) current
   | .attribute 233 (.scalar (.wstring name)) :: rest, depth, some (level, id, old, number) =>
