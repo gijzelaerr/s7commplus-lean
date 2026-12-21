@@ -2778,7 +2778,53 @@ def testSymbolNames : IO Unit := do
   check ((leaves types 77).all fun leaf =>
       (resolveLeaf types 77 (leaf.name.drop 1).toString).toOption == some (leaf.lids, leaf.softdatatype))
     "every array leaf resolves to its own software datatype"
+  check (decide (NamesPlain types)) "the test types meet `leaves_resolve_name`'s condition: no . or [ in names"
   check (accessSequence 0x8a0e005a [32, 1, 1, 11] == "8A0E005A.20.1.1.B") "access sequence in hex"
+
+/-- `parseName` before it worked on characters: `String.splitOn`, `String.toInt?` and
+    `String.trimAscii`. The character parser must accept exactly what this accepted. -/
+def parseNameStrings (text : String) : Option (List NameStep) :=
+  (text.splitOn ".").mapM fun part =>
+    match part.splitOn "[" with
+    | [name] => some { name, indices := [] }
+    | [name, rest] =>
+      if !rest.endsWith "]" then none
+      else
+        (((rest.dropEnd 1).toString).splitOn ",").mapM (fun (index : String) => index.trimAscii.toString.toInt?)
+          |>.map fun indices => { name, indices }
+    | _ => none
+
+def nameSteps (result : Option (List NameStep)) : Option (List (String × List Int)) :=
+  result.map (·.map fun step => (step.name, step.indices))
+
+/-- Tag-name text splits into steps, and the character parser agrees with the string one. -/
+def testParseName : IO Unit := do
+  check (nameSteps (parseName "A.B[1].C[2,3]") == some [("A", []), ("B", [1]), ("C", [2, 3])]) "steps and indices"
+  check (nameSteps (parseName "Alarm..Id") == some [("Alarm", []), ("", []), ("Id", [])]) "a member without a name"
+  check (nameSteps (parseName "A[ 1 ,\t-2 ]") == some [("A", [1, -2])]) "whitespace around an index"
+  check (nameSteps (parseName "A[1_000]") == some [("A", [1000])]) "underscores between digits, as toInt?"
+  for bad in ["A[1", "A[1]x", "A[[1]", "A[]", "A[-]", "A[_1]", "A[1_]", "A[1__0]", "A[+1]", "A[1]]"] do
+    check (parseName bad).isNone s!"{bad} is refused"
+  let steps : List NameStep := [{ name := "Items", indices := [-2, 0, 17] }, { name := "", indices := [] },
+    { name := "Counter", indices := [] }]
+  check (nameSteps (parseName (stepsText steps)) == nameSteps (some steps)) "parseName reads back stepsText"
+  let alphabet : Array Char := #['a', '.', '[', ']', ',', '-', '_', '0', '7', ' ', '\t', '+', 'é']
+  let digits : Array Char := #['0', '7', '-', ',', ' ', '_', '9', ']', '.']
+  let mut seed : Nat := 1
+  let mut disagree := 0
+  let mut withIndices := 0
+  for round in [0:40000] do
+    let mut text := if round % 2 == 0 then "" else "a["
+    for _ in [0:round % 11] do
+      seed := (seed * 1103515245 + 12345) % 2147483648
+      let chars := if round % 4 == 1 then digits else alphabet
+      text := text.push chars[(seed / 65536) % chars.size]!
+    if round % 4 == 1 then text := text.push ']'
+    let ours := nameSteps (parseName text)
+    if ours != nameSteps (parseNameStrings text) then disagree := disagree + 1
+    if (ours.getD []).any (·.2 != []) then withIndices := withIndices + 1
+  check (disagree == 0) s!"the character parser agrees with the string parser ({disagree} differ)"
+  check (withIndices > 500) s!"the generated names include indices ({withIndices})"
 
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
     (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
@@ -3409,6 +3455,7 @@ def main : IO Unit := do
   testTypeInfoTree
   testTypeObjects
   testSymbolNames
+  testParseName
   testRenewal
   testS71500Controller
   testV2Session

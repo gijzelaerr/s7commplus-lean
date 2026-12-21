@@ -36,7 +36,7 @@ proof, and stay outside this definition.
 | --- | --- | --- |
 | `decodeVariableReply`, `decodeClockReply`, `decodeName` | Canonical forms and which input picks which reading | done (#80) |
 | `Multi` batch loops | They send exactly the planned requests and map replies back one per item | done (#81) |
-| Tag-name resolution (`Symbols`, `parseName`) | For every leaf of a type tree, resolving its printed name gives its LID path; distinct leaves get distinct names | done for the steps (`leaves_resolve`); the text split stays tested |
+| Tag-name resolution (`Symbols`, `parseName`) | For every leaf of a type tree, resolving its printed name gives its LID path; distinct leaves get distinct names | done (`leaves_resolve`, and with the text split `leaves_resolve_name`) |
 | AES-128, AES-256-CBC, PRESENT-80 | Decrypt after encrypt is the identity; CBC and PKCS#7 padding inverse; key schedule sizes | 1 to 2 PRs |
 | SHA-1, SHA-256, HMAC | HMAC equals the RFC 2104 definition; padding is FIPS 180-4's | 1 PR |
 | Blob assembly | The 180-byte blob is the documented layout of its parts; header fields round-trip | 1 PR |

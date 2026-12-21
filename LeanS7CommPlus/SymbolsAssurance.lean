@@ -14,9 +14,8 @@ member with a name), and every member is a scalar, a struct or an array with dim
 and at least one element (`leaves` lists an unsupported member, or an array with no
 element, under its bare name, which `resolveSteps` refuses).
 
-Not proved: that `parseName` splits a printed name back into its steps. That is string
-splitting (`String.splitOn`, `String.toInt?`), for which the toolchain has no lemmas; it is
-tested on the GT_Scratch_Opt members, on built arrays and on every tag of three CPUs.
+That `parseName` splits the printed name back into these steps is proved in
+`NameTextAssurance` (`parseName_stepsText`, `leaves_resolve_name`).
 -/
 
 namespace LeanS7CommPlus
@@ -151,13 +150,17 @@ theorem renderSteps_singleton_scalar (name : String) :
     renderSteps [{ name, indices := [] }] = "." ++ name := by
   simp [renderSteps, NameStep.render]
 
+/-- `name` is the name of a member of some type object of `types`. -/
+abbrev MemberName (types : List TypeObject) (name : String) : Prop :=
+  ∃ type ∈ types, ∃ element, (element, name) ∈ type.members
+
 /-- Every leaf `leavesOf` lists below a type object has name steps that print as its name
     after the prefix and that `resolveSteps` resolves, with any fuel at least their number,
     to its LIDs after the prefix and its software datatype. -/
 theorem leavesOf_resolve (types : List TypeObject) (hr : TypesResolvable types) :
     ∀ (fuel : Nat) (typeId : UInt32) (namePrefix : String) (lidPrefix : List UInt32) (leaf : Leaf),
       leaf ∈ leavesOf types fuel typeId namePrefix lidPrefix →
-      ∃ (steps : List NameStep) (lids : List UInt32), steps ≠ [] ∧
+      ∃ (steps : List NameStep) (lids : List UInt32), steps ≠ [] ∧ (∀ s ∈ steps, MemberName types s.name) ∧
         leaf.name = namePrefix ++ renderSteps steps ∧ leaf.lids = lidPrefix ++ lids ∧
         ∀ f, steps.length ≤ f → resolveSteps types f typeId steps = .ok (lids, leaf.softdatatype) := by
   intro fuel
@@ -178,7 +181,7 @@ theorem leavesOf_resolve (types : List TypeObject) (hr : TypesResolvable types) 
       | scalar =>
         simp only [hsh, List.mem_singleton] at h
         subst h
-        refine ⟨[{ name, indices := [] }], [element.lid], by simp, ?_, rfl, ?_⟩
+        refine ⟨[{ name, indices := [] }], [element.lid], by simp, by simp; exact ⟨type, findType_mem htype, element, hmem⟩, ?_, rfl, ?_⟩
         · simp [renderSteps, NameStep.render, String.append_assoc]
         · intro f hf
           obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by simp at hf; omega⟩
@@ -189,15 +192,19 @@ theorem leavesOf_resolve (types : List TypeObject) (hr : TypesResolvable types) 
         | none =>
           simp only [hnext, Option.isSome_none, Bool.false_eq_true, ite_false, List.mem_singleton] at h
           subst h
-          refine ⟨[{ name, indices := [] }], [element.lid], by simp, ?_, rfl, ?_⟩
+          refine ⟨[{ name, indices := [] }], [element.lid], by simp, by simp; exact ⟨type, findType_mem htype, element, hmem⟩, ?_, rfl, ?_⟩
           · simp [renderSteps, NameStep.render, String.append_assoc]
           · intro f hf
             obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by simp at hf; omega⟩
             simp [resolveSteps, htype, hfind, hsh, hnext, pure, Except.pure]
         | some nextType =>
           simp only [hnext, Option.isSome_some, ite_true] at h
-          obtain ⟨steps, lids, hne, hname, hlids, hres⟩ := ih next _ _ leaf h
-          refine ⟨{ name, indices := [] } :: steps, element.lid :: lids, by simp, ?_, ?_, ?_⟩
+          obtain ⟨steps, lids, hne, hmn, hname, hlids, hres⟩ := ih next _ _ leaf h
+          refine ⟨{ name, indices := [] } :: steps, element.lid :: lids, by simp, (by
+            intro s hs; simp only [List.mem_cons] at hs
+            rcases hs with rfl | hs
+            · exact ⟨type, findType_mem htype, element, hmem⟩
+            · exact hmn s hs), ?_, ?_, ?_⟩
           · rw [hname]; simp [renderSteps, NameStep.render, String.append_assoc]
           · rw [hlids]; simp
           · intro f hf
@@ -226,7 +233,7 @@ theorem leavesOf_resolve (types : List TypeObject) (hr : TypesResolvable types) 
           subst h
           refine ⟨[{ name, indices := indicesOf dimensions place }],
             [element.lid, UInt32.ofNat (accessId (dimensions.length > 1 && isBoolType element.softdatatype)
-              dimensions place)], by simp, ?_, by simp, ?_⟩
+              dimensions place)], by simp, by simp; exact ⟨type, findType_mem htype, element, hmem⟩, ?_, by simp, ?_⟩
           · simp [renderSteps, hrender, String.append_assoc]
           · intro f hf
             obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by simp at hf; omega⟩
@@ -238,17 +245,21 @@ theorem leavesOf_resolve (types : List TypeObject) (hr : TypesResolvable types) 
             subst h
             refine ⟨[{ name, indices := indicesOf dimensions place }],
               [element.lid, UInt32.ofNat (accessId (dimensions.length > 1 && isBoolType element.softdatatype)
-                dimensions place), 1], by simp, ?_, by simp, ?_⟩
+                dimensions place), 1], by simp, by simp; exact ⟨type, findType_mem htype, element, hmem⟩, ?_, by simp, ?_⟩
             · simp [renderSteps, hrender, String.append_assoc]
             · intro f hf
               obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by simp at hf; omega⟩
               simp [resolveSteps, htype, hfind, hsh, hidx, hpos, hnext, pure, Except.pure]
           | some nextType =>
             simp only [hnext, Option.isSome_some, ite_true] at h
-            obtain ⟨steps, lids, hne, hname, hlids, hres⟩ := ih next _ _ leaf h
+            obtain ⟨steps, lids, hne, hmn, hname, hlids, hres⟩ := ih next _ _ leaf h
             refine ⟨{ name, indices := indicesOf dimensions place } :: steps,
               [element.lid, UInt32.ofNat (accessId (dimensions.length > 1 && isBoolType element.softdatatype)
-                dimensions place), 1] ++ lids, by simp, ?_, ?_, ?_⟩
+                dimensions place), 1] ++ lids, by simp, (by
+            intro s hs; simp only [List.mem_cons] at hs
+            rcases hs with rfl | hs
+            · exact ⟨type, findType_mem htype, element, hmem⟩
+            · exact hmn s hs), ?_, ?_, ?_⟩
             · rw [hname]; simp [renderSteps, hrender, String.append_assoc]
             · rw [hlids]; simp
             · intro f hf
@@ -266,7 +277,7 @@ theorem leaves_resolve (types : List TypeObject) (hr : TypesResolvable types) (t
     (h : leaf ∈ leaves types typeId) :
     ∃ steps : List NameStep, leaf.name = renderSteps steps ∧
       ∀ text, parseName text = some steps → resolveLeaf types typeId text = .ok (leaf.lids, leaf.softdatatype) := by
-  obtain ⟨steps, lids, _, hname, hlids, hres⟩ := leavesOf_resolve types hr _ typeId "" [] leaf h
+  obtain ⟨steps, lids, _, _, hname, hlids, hres⟩ := leavesOf_resolve types hr _ typeId "" [] leaf h
   refine ⟨steps, by simpa using hname, ?_⟩
   intro text hparse
   simp only [List.nil_append] at hlids

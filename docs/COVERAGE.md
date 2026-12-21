@@ -18,8 +18,7 @@ for. The list below is the work left at that floor.
 
 ## Codecs without a theorem
 
-None: every codec is stated in a theorem. The tag-name parser appears only as a hypothesis
-of the tag-name theorem; its string splitting is a trust boundary below.
+None: every codec is stated in a theorem.
 
 ## Trust boundaries
 
@@ -28,7 +27,7 @@ What is not proved, by design or for now, and the evidence that stands in for a 
 | Boundary | Modules | Evidence instead |
 | --- | --- | --- |
 | Cryptographic primitives: AES-128, AES-256-CBC, PRESENT-80, the curve ladder, the GF(2¹²⁸) checksum, SHA-1, SHA-256, HMAC | `Aes`, `Blob`, `BlobAssurance`, `KeyDerivation`, `PresentAssurance`, `Sha256` | Known-answer vectors from s7commplus, Python's `hashlib` and `hmac`, and RFC 4231; whole blobs byte for byte; real controllers accepting the keys. Output sizes are proved, and that AES decryption undoes AES encryption, CBC decryption undoes CBC encryption and PKCS#7 unpadding undoes padding (`AesInverse`); HMAC is RFC 2104's construction and the SHA-256 padding FIPS 180-4's (`Sha256`); the SessionKey blob's layout and header fields for every draw (`BlobAssurance`); PRESENT's S-box and P-layer are permutations and its byte reversal an involution (`PresentAssurance`) |
-| Tag-name text: splitting `A.B[1,2]` into steps | `Symbols` (`parseName`) | Resolving the steps is proved: every tag `leaves` lists has steps that print as its name and resolve to its own LIDs (`SymbolsAssurance`). Splitting the text needs `String.splitOn` and `String.toInt?` lemmas the toolchain lacks; every tag of every data block on three CPUs resolves as s7commplus's browse() gives it |
+| Member names without `.` or `[` (`NamesPlain`), which tag-name text needs to be split back into steps | `NameTextAssurance` | Splitting, printing and resolving tag names are proved together under this condition. TIA Portal member names are identifiers or quoted names without these characters; every tag of every data block on three CPUs resolves as s7commplus's browse() gives it |
 | The clients' IO above the request path, the CLI and the TLS package | `Client`, `Cli`, `tls/` | The request path is proved on a trace (`ClientIO`: each request sends its prepared frame once and returns only the reply to its sequence number; renewal, notifications and opening a plain session too), and the batch loops in a pure trace (`MultiAssurance`); the rest reads controller bytes only through the proved decoders; `integration/run.py`, `tls/integration.py` and runs on real controllers |
 | Controller behaviour | named parameters such as `responseIntegrity` | The capture or hardware run cited where each is defined |
 | TCP, and TLS 1.3 itself | Lean's `Std.Net`, tls13-lean over HACL* | Out of this repository's scope |
