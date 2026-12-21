@@ -212,7 +212,8 @@ equal s7commplus's byte for byte.
 
 ### Tag names
 
-Modules: `LeanS7CommPlus.Symbols`, `LeanS7CommPlus.SymbolsAssurance`.
+Modules: `LeanS7CommPlus.Symbols`, `LeanS7CommPlus.SymbolsAssurance`,
+`LeanS7CommPlus.NameTextAssurance`.
 
 `leaves` lists a data block's tags as s7commplus's browse() does, and `resolveLeaf` turns a
 tag name back into LIDs. `LeanS7CommPlus.leaves_resolve`: every tag `leaves` lists has name
@@ -224,6 +225,15 @@ names and every member is a scalar, a struct or an array with an element; the te
 it on their type objects. `LeanS7CommPlus.leavesOf_resolve` is the induction behind it, and
 `LeanS7CommPlus.positions_indicesOf` that an element's printed indices give back its
 position.
+
+The text is split too. `parseName` works on the characters of the name with `List.splitOn`
+and reads indices as `String.toInt?` does (`parseIntChars`). `LeanS7CommPlus.parseName_stepsText`:
+it reads back exactly the steps `stepsText` printed, when no member name contains `.` or `[`;
+`LeanS7CommPlus.parseIntChars_toString` reads back any printed integer. Together,
+`LeanS7CommPlus.leaves_resolve_name`: every tag `leaves` lists is `.` followed by text that
+`resolveLeaf` resolves to that tag's LIDs and software datatype, given `TypesResolvable` and
+`NamesPlain`. The tests check that the character parser accepts exactly what the former
+`String.splitOn` parser accepted, on 40,000 generated names.
 
 ### Session information
 
@@ -1008,8 +1018,6 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   ladder, the GF(2¹²⁸) checksum, SHA-1, SHA-256, HMAC) are checked against known-answer
   vectors from Python and RFC 4231 only; none is proved equal to its standard, and none
   is constant-time. Only output sizes are proved.
-- Splitting tag-name text into steps (`parseName`) is tested, not proved (the toolchain has no
-  `String.splitOn` lemmas); resolving the steps is proved (`LeanS7CommPlus.leaves_resolve`).
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup

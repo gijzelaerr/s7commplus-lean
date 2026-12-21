@@ -98,19 +98,48 @@ structure NameStep where
   name : String
   indices : List Int
 
+/-- Whether `chars` is a decimal number as `String.isNat` reads it: digits, with single
+    underscores between them. `afterDigit` says whether the previous character was a digit. -/
+def decimalChars : Bool → List Char → Bool
+  | afterDigit, [] => afterDigit
+  | afterDigit, c :: rest =>
+    if c = '_' then afterDigit && decimalChars false rest
+    else if c.isDigit then decimalChars true rest
+    else false
+
+/-- A natural number written in decimal, as `String.toNat?` reads it (underscores between
+    digits are skipped). -/
+def parseNatChars (chars : List Char) : Option Nat :=
+  if decimalChars false chars then
+    some (chars.foldl (fun n c => if c = '_' then n else 10 * n + (c.toNat - '0'.toNat)) 0)
+  else none
+
+/-- An integer written in decimal with an optional `-`, as `String.toInt?` reads it. -/
+def parseIntChars : List Char → Option Int
+  | '-' :: rest => (parseNatChars rest).map Int.negOfNat
+  | chars => (parseNatChars chars).map Int.ofNat
+
+/-- `chars` without ASCII whitespace at either end, as `String.trimAscii` leaves it. -/
+def trimAsciiChars (chars : List Char) : List Char :=
+  ((chars.dropWhile Char.isWhitespace).reverse.dropWhile Char.isWhitespace).reverse
+
+/-- One step of a tag name from its characters: the name, then optionally indices in
+    brackets, separated by commas, each with optional ASCII whitespace around it. -/
+def parseStepChars (part : List Char) : Option NameStep :=
+  match part.splitOn '[' with
+  | [name] => some { name := String.ofList name, indices := [] }
+  | [name, rest] =>
+    if rest.getLast? != some ']' then none
+    else
+      (rest.dropLast.splitOn ',').mapM (fun index => parseIntChars (trimAsciiChars index)) |>.map
+        fun indices => { name := String.ofList name, indices }
+  | _ => none
+
 /-- Split `A.B[1].C[2,3]` into steps. A step may be empty: s7commplus names a member
-    without a name `""`, so its tags read `Alarm..Id`. -/
+    without a name `""`, so its tags read `Alarm..Id`. Works on the characters of the text,
+    so that `SymbolsAssurance.parseName_stepsText` can prove it inverts the printed name. -/
 def parseName (text : String) : Option (List NameStep) :=
-  (text.splitOn ".").mapM fun part =>
-    match part.splitOn "[" with
-    | [name] => some { name, indices := [] }
-    | [name, rest] =>
-      if !rest.endsWith "]" then none
-      else
-        let inner := (rest.dropEnd 1).toString
-        (inner.splitOn ",").mapM (fun (index : String) => index.trimAscii.toString.toInt?) |>.map
-          fun indices => { name, indices }
-    | _ => none
+  (text.toList.splitOn '.').mapM parseStepChars
 
 /-- The positions of `indices` (written last dimension first, as s7commplus labels them)
     in `dimensions`, or `none` when one is out of range. -/
