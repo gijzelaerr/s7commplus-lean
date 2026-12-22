@@ -124,14 +124,15 @@ def stripPaomString (version : ByteArray) : ByteArray :=
 
 /-- The SessionKey setup payload: SetMultiVariables of the encoded SecurityKey
     (`LeanS7CommPlus.SessionKey`) to address 1830 and of the ServerSessionVersion echo,
-    without the order string, to address 306. -/
-def setupSessionKeyPayload (sessionId : UInt32) (securityKey : ByteArray) (serverSessionVersion : ByteArray) :
-    ByteArray :=
+    without the order string, to address 306. The object qualifier is the fixed form, except
+    for a controller whose blob key signs (`blobKeySigns`), where it is the V2 form. -/
+def setupSessionKeyPayload (sessionId : UInt32) (securityKey : ByteArray) (serverSessionVersion : ByteArray)
+    (form : QualifierForm := .fixed) : ByteArray :=
   uint32BE sessionId ++ Vlq.encodeUInt32 2 ++ Vlq.encodeUInt32 2 ++
     Vlq.encodeUInt32 AttributeId.sessionSetupLegitimation ++
     Vlq.encodeUInt32 AttributeId.serverSessionVersion ++
     Vlq.encodeUInt32 1 ++ securityKey ++ Vlq.encodeUInt32 2 ++ stripPaomString serverSessionVersion ++
-    bytes #[0x00] ++ encodeObjectQualifier .fixed 0 ++ uint32BE 0
+    bytes #[0x00] ++ encodeObjectQualifier form 0 ++ uint32BE 0
 
 /-- The session activation: SetVariable of USINT 5 to address 323, with the request's
     sequence number as key qualifier and three fill bytes. -/
@@ -308,8 +309,8 @@ inductive Request where
   | read (request : ReadRequest)
   | write (request : WriteRequest)
   | explore (exploreId : UInt32) (attributes : List UInt32)
-  /-- The SessionKey setup, with the encoded SecurityKey. -/
-  | setupSessionKey (serverSessionVersion securityKey : ByteArray)
+  /-- The SessionKey setup, with the encoded SecurityKey and the object qualifier's form. -/
+  | setupSessionKey (serverSessionVersion securityKey : ByteArray) (form : QualifierForm := .fixed)
   /-- The session activation after a SessionKey setup. -/
   | activate
   /-- GetVarSubstreamed of an address of the session object. -/
@@ -392,7 +393,7 @@ def Request.payload (session : Session) : Request → ByteArray
   | .read request => request.encode none
   | .write request => request.encode none
   | .explore exploreId attributes => explorePayload exploreId attributes
-  | .setupSessionKey version securityKey => setupSessionKeyPayload session.sessionId securityKey version
+  | .setupSessionKey version securityKey form => setupSessionKeyPayload session.sessionId securityKey version form
   | .activate => activationPayload session.sessionId session.sequence
   | .getVarSubstreamed address => getVarSubstreamedPayload session.sessionId address
   | .getVarSubstreamedV1 address => getVarSubstreamedV1Payload session.sessionId address session.sequence
@@ -522,7 +523,7 @@ theorem Session.initSsl_only_before_createObject (session : Session) :
 theorem Session.ready_only_after_setup (session : Session) (request : Request) :
     session.phase.after request = .ready → session.phase = .ready ∨
       (∃ version, request = .setupSession version) ∨
-      ∃ version securityKey, request = .setupSessionKey version securityKey := by
+      ∃ version securityKey form, request = .setupSessionKey version securityKey form := by
   cases request <;> simp [Phase.after]
 
 /-! ## What the CreateObject reply decoder accepts

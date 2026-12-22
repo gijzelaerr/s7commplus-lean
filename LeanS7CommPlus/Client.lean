@@ -529,11 +529,40 @@ def Client.awaitNotificationW (wire : Wire m) (client : Client) : m Client := do
 
 end Wire
 
+/-- Whether a device string names an S7-1200 by its order number, as s7commplus's
+    `_S7_1200_ORDER_NUMBER` (`(?:^|;)\s*(?:6ES7|6AG1) 21\d-`) finds it. -/
+def namesS71200 (device : String) : Bool :=
+  let chars := device.toList
+  let matchesAt (rest : List Char) : Bool :=
+    let rest := rest.dropWhile isPythonSpace
+    ["6ES7 21".toList, "6AG1 21".toList].any fun pattern =>
+      rest.take pattern.length == pattern &&
+        match rest.drop pattern.length with
+        | digit :: '-' :: _ => '0' ≤ digit && digit ≤ '9'
+        | _ => false
+  matchesAt chars || (List.range chars.length).any fun i =>
+    chars[i]? == some ';' && matchesAt (chars.drop (i + 1))
+
+/-- Whether the key inside the SecurityKey blob (key2) signs the V3 frames itself, instead of
+    the session key derived from it and the challenge: for an S7-1200 that advertises no
+    public key. Controller evidence, not a theorem: a CPU 1215C (6ES7 215-1HG40-0XB0) on FW
+    V4.0 resets the connection on the first frame signed with the derived key and answers
+    one signed with key2 (s7commplus `_blob_key_signs`, gijzelaerr/s7commplus-python#335, run of
+    2026-12-22). It is the only CPU seen to do so. -/
+def blobKeySigns (reply : CreateObjectReply) : Bool :=
+  reply.fingerprint.isNone && ((sessionVersionString reply.serverSessionVersion).map namesS71200).getD false
+
+/-- The object qualifier's form in the SessionKey setup: TIA Portal sends the V2 form to the
+    controller of `blobKeySigns`, which is only tested with it. -/
+def setupQualifierForm (reply : CreateObjectReply) : QualifierForm :=
+  if blobKeySigns reply then .vlq else .fixed
+
 /-- Draw the handshake's randomness and build the blob: key2 (unless given), key1, the
     IV, and the seed's blinding bytes and ladder input; drawn again in the negligible
-    case that the ladder input gives the point at infinity. -/
-partial def drawBlob (family : KeyFamily) (publicKey challenge : ByteArray) (key2? : Option ByteArray) :
-    IO (ByteArray × ByteArray) := do
+    case that the ladder input gives the point at infinity. With `key2Signs` the session key
+    is key2 itself (`blobKeySigns`), so the SecurityKey announces the id the blob's header has. -/
+partial def drawBlob (family : KeyFamily) (publicKey challenge : ByteArray) (key2? : Option ByteArray)
+    (key2Signs : Bool := false) : IO (ByteArray × ByteArray) := do
   let key2 ← match key2? with
     | some key2 => pure key2
     | none => IO.getRandomBytes 24
@@ -542,8 +571,8 @@ partial def drawBlob (family : KeyFamily) (publicKey challenge : ByteArray) (key
   let blinding ← IO.getRandomBytes 20
   let prng2 ← IO.getRandomBytes 20
   match buildRealPlcBlob family publicKey challenge key1 key2 iv blinding prng2 with
-  | some result => pure result
-  | none => drawBlob family publicKey challenge key2?
+  | some (blob, derived) => pure (blob, if key2Signs then key2.extract 0 24 else derived)
+  | none => drawBlob family publicKey challenge key2? key2Signs
 
 /-- An ephemeral P-256 scalar in `1 … n-1`, from 40 random bytes (the bias is below 2⁻⁶³). -/
 def drawScalar : IO Nat := do
@@ -589,11 +618,11 @@ structure SessionKeyDraws (m : Type → Type) where
   legitimation : KeyFamily → ByteArray → ByteArray → String → ByteArray → m ByteArray
 
 /-- The draws `Client.openSessionKey` makes; with `testKey2`, key2 (key1 for PLCSIM) is the
-    given value instead of drawn. -/
-def Client.ioDraws (testKey2 : Option ByteArray) : SessionKeyDraws IO where
+    given value instead of drawn. `key2Signs` as in `drawBlob`. -/
+def Client.ioDraws (testKey2 : Option ByteArray) (key2Signs : Bool := false) : SessionKeyDraws IO where
   blob family publicKey challenge :=
     if family = .plcsim then drawPlcsimBlob publicKey challenge testKey2
-    else drawBlob family publicKey challenge testKey2
+    else drawBlob family publicKey challenge testKey2 key2Signs
   legitimation := drawLegitimationAnswer
 
 /-- The request that reads the legitimation challenge (address 303): an S7-1200 reads it
@@ -641,10 +670,10 @@ def Client.legitimateW (wire : Wire m) (draws : SessionKeyDraws m) (client : Cli
 /-- The SessionKey setup proper, over `wire`: draw the blob and session key, send the
     SessionKey setup with the echo, and on an accepted reply install the key. -/
 def Client.setupSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (family : KeyFamily)
-    (publicKey challenge echo : ByteArray) : m (Client × ByteArray) := do
+    (publicKey challenge echo : ByteArray) (form : QualifierForm := .fixed) : m (Client × ByteArray) := do
   let (blob, sessionKey) ← draws.blob family publicKey challenge
   let securityKey := SecurityKey.ofKeys family publicKey sessionKey blob
-  let (client, setupReply) ← client.stepW wire (.setupSessionKey echo securityKey.encode)
+  let (client, setupReply) ← client.stepW wire (.setupSessionKey echo securityKey.encode form)
   orFailTextW (setupReplyAccepted setupReply)
   pure ({ client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }, sessionKey)
 
@@ -663,7 +692,7 @@ def Client.openSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client :
   let some publicKey := publicKey? fingerprint
     | failW s!"no bundled public key for {fingerprint}"
   let (client, sessionKey) ← client.setupSessionKeyW wire draws family publicKey challenge
-    (sessionKeyEcho family reply.serverSessionVersion)
+    (sessionKeyEcho family reply.serverSessionVersion) (setupQualifierForm reply)
   let client ← client.activateW wire family
   let client := { client with
     keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
@@ -699,7 +728,7 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
     a key2 the emulator knows. Every other draw is random either way. -/
 def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challenge : ByteArray)
     (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client :=
-  client.openSessionKeyW client.ioWire (Client.ioDraws testKey2) reply challenge fingerprint password
+  client.openSessionKeyW client.ioWire (Client.ioDraws testKey2 (blobKeySigns reply)) reply challenge fingerprint password
 
 /-- What probing bundled keys does with connections: open a fresh one (CreateObject),
     close one, and run the SessionKey setup with one candidate key on one. -/
@@ -709,7 +738,7 @@ structure ProbeOps (m : Type → Type) where
   openKey : Client → CreateObjectReply → ByteArray → String → m Client
 
 /-- The message when no bundled key was accepted. -/
-def refusedEveryKey : String := "the controller refused every bundled S7-1500 key"
+def refusedEveryKey : String := "the controller refused every bundled public key of its family"
 
 /-- Open a session with each candidate key in turn, in any monad: the first on the given
     connection, every later one on a fresh connection after the one before it was
@@ -756,10 +785,14 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
     -- A CPU 1512SP F-1 PN on FW V1.8.4 advertises no key. TIA Portal then uses the
     -- S7-1500 key 00:181B7B0847D11694, which the controller accepts (s7commplus
     -- `_unadvertised_key_family`, gijzelaerr/s7commplus-python#258). Try the bundled S7-1500
-    -- keys on fresh sessions, as s7commplus does.
+    -- keys on fresh sessions, as s7commplus does, and the S7-1200 keys for a CPU 1215C on FW
+    -- V4.0, which advertises none either (gijzelaerr/s7commplus-python#335).
     if namesS71500 reply.serverSessionVersion then
       Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
         (familyFingerprints .s71500)
+    else if blobKeySigns reply then
+      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
+        (familyFingerprints .s71200)
     else
       throw <| IO.userError "the controller advertises no public-key fingerprint"
 
@@ -804,7 +837,7 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
   let challenge ← orFail "renewal challenge" (decodeLegitimationChallenge payload)
   if challenge.size ≠ 20 then
     throw <| IO.userError s!"renewal challenge of {challenge.size} bytes, expected 20"
-  let (blob, newKey) ← drawBlob family publicKey challenge testKey2
+  let (blob, newKey) ← drawBlob family publicKey challenge testKey2 (client.createReply.any blobKeySigns)
   let securityKey := SecurityKey.ofKeys family publicKey newKey blob
   let request := Request.renewSessionKey securityKey.encode
   match ← client.sendRenewalW client.ioWire family newKey request with
@@ -887,20 +920,6 @@ def notificationSubscriptionId (message : ByteArray) : Option UInt32 :=
   else none
 
 /-! ## Alarms -/
-
-/-- Whether a device string names an S7-1200 by its order number, as s7commplus's
-    `_S7_1200_ORDER_NUMBER` (`(?:^|;)\s*(?:6ES7|6AG1) 21\d-`) finds it. -/
-def namesS71200 (device : String) : Bool :=
-  let chars := device.toList
-  let matchesAt (rest : List Char) : Bool :=
-    let rest := rest.dropWhile isPythonSpace
-    ["6ES7 21".toList, "6AG1 21".toList].any fun pattern =>
-      rest.take pattern.length == pattern &&
-        match rest.drop pattern.length with
-        | digit :: '-' :: _ => '0' ≤ digit && digit ≤ '9'
-        | _ => false
-  matchesAt chars || (List.range chars.length).any fun i =>
-    chars[i]? == some ';' && matchesAt (chars.drop (i + 1))
 
 /-- Whether an alarm subscription may carry the domain filter and the text attributes:
     not on an S7-1200, known by its key family or its device string (s7commplus

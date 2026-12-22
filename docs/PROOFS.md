@@ -738,7 +738,9 @@ a legitimation answers what the draw made of the controller's 20-byte challenge 
 only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup sends exactly
 `sessionKeyRequests` (SessionKey setup, the activation for the families that send one, the
 two legitimation requests exactly when a password is given, the protection-level read), in
-that order, and no other frame.
+that order, and no other frame. The theorems hold for any draws, so also for a controller
+whose blob key signs (`blobKeySigns`), where the session key is key2 and the setup ends with the
+V2 object qualifier (`setupQualifierForm`).
 
 ### Subscriptions, alarms and operating-state changes
 
@@ -765,7 +767,7 @@ of the CPU's state.
 ### Probing bundled keys
 
 `Client.openWithCandidates` (a CPU that advertises no key, probed with the bundled S7-1500
-keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
+or S7-1200 keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
 runs it on a log of keys tried and connections closed and opened, with every attempt's outcome
 an arbitrary function of what happened before. `ProbeIO.probe_log`: every run does a prefix of
 `ProbeIO.probeAll`, so the keys go in the given order, each at most once, and each key after

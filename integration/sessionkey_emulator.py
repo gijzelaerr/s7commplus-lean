@@ -8,7 +8,8 @@ writes the struct the way the real controller does (s7commplus#151).
 
 import struct
 
-from s7commplus.protocol import DataType, ProtocolVersion
+from s7commplus.codec import encode_typed_value
+from s7commplus.protocol import DataType, ElementID, Ids, ProtocolVersion
 from s7commplus.server import S7CommPlusServer
 from s7commplus.v1_session_key.key_derivation import derive_session_key
 from s7commplus.vlq import encode_uint32_vlq
@@ -44,10 +45,42 @@ class SessionKeyServer(S7CommPlusServer):
         )
 
 
-def make_server(max_response_pdu: int | None = None, fingerprint: str = FINGERPRINT) -> SessionKeyServer:
-    return SessionKeyServer(
+class BlobKeyServer(SessionKeyServer):
+    """An S7-1200 on FW V4.0 (CPU 1215C 6ES7 215-1HG40-0XB0): it sends a challenge but no public
+    key id, and verifies frames with the key inside the SecurityKey blob instead of the one
+    derived from it (gijzelaerr/s7commplus-python#335). It is only tested with the V2
+    ObjectQualifier in the session setup, so this emulator refuses the V1 one."""
+
+    @staticmethod
+    def _build_server_session_version_struct() -> bytes:
+        return SessionKeyServer._build_server_session_version_struct().replace(
+            b"1;6ES7 215-1AG40-0XB0 ;V4.2", b"1;6ES7 215-1HG40-0XB0 ;V4.0"
+        )
+
+    def _handle_create_object(self, seq_num: int, request_data: bytes) -> bytes:
+        reply = super()._handle_create_object(seq_num, request_data)
+        assert self._public_key_fingerprint is not None
+        attribute = (
+            bytes([ElementID.ATTRIBUTE])
+            + encode_uint32_vlq(Ids.OBJECT_VARIABLE_TYPE_NAME)
+            + bytes([0x00])
+            + encode_typed_value(DataType.WSTRING, self._public_key_fingerprint)
+        )
+        assert reply.count(attribute) == 1
+        return reply.replace(attribute, b"")
+
+    def _is_valid_session_key_setup(self, request_data: bytes) -> bool:
+        v2_qualifier = bytes.fromhex("896b0004") + bytes(6)
+        return request_data.endswith(v2_qualifier) and super()._is_valid_session_key_setup(request_data)
+
+
+def make_server(
+    max_response_pdu: int | None = None, fingerprint: str = FINGERPRINT, blob_key_signs: bool = False
+) -> SessionKeyServer:
+    server_class = BlobKeyServer if blob_key_signs else SessionKeyServer
+    return server_class(
         public_key_fingerprint=fingerprint,
         session_challenge=CHALLENGE,
-        session_key=SESSION_KEY,
+        session_key=KEY2 if blob_key_signs else SESSION_KEY,
         max_response_pdu=max_response_pdu,
     )

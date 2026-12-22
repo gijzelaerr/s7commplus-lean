@@ -1184,6 +1184,30 @@ def testSessionKeyWire : IO Unit := do
   check (namesS71500 ("2;6AG1 511-1AK02-2AB0;V2.9".toUTF8)) "a SIPLUS S7-1500 device string"
   check (!namesS71500 ("1;6ES7 215-1AG40-0XB0 ;V4.1".toUTF8)) "an S7-1200 device string"
   check (!namesS71500 ("6ES7 51".toUTF8)) "a truncated order number"
+  -- A CPU 1215C (6ES7 215-1HG40-0XB0) on FW V4.0 advertises no key: the S7-1200 candidates,
+  -- key2 as the session key, and TIA Portal V21's end of the setup (capture of 2026-12-22,
+  -- supplied by a user; s7commplus tests/test_s7_1200_v40_session_key.py).
+  check ((familyFingerprints .s71200).contains "01:BD426B091F08731A") "the key TIA uses for FW V4.0"
+  let some v40Frame := hexToBytes? (
+    "720100b532000004ca0000000236000287518709a100000120821f0000a38169001500a3822b00048280808000a3822d0015104f4d53502e" ++
+    "52454c2e363035382e3130a3822f1002140b44a835cbb2f75e26f8d6d4f7d85029e30c0a47a3823200170000013a823b00048300823c0004" ++
+    "8300823d00048480c100823e00048480c100823f00151b313b36455337203231352d31484734302d30584230203b56342e30824000150632" ++
+    "3b3130373382410003000300a20000000072010000")
+    | throw <| IO.userError "V4.0 CreateObject hex"
+  match decodeCreateObjectReply (v40Frame.extract 14 (v40Frame.size - 4)) with
+  | .error error => throw <| IO.userError s!"V4.0 CreateObject: {repr error}"
+  | .ok reply =>
+    check (reply.fingerprint.isNone && reply.challenge.any (·.size == 20)) "a challenge and no key id"
+    check (blobKeySigns reply && setupQualifierForm reply == .vlq) "the blob's key signs"
+    check (!blobKeySigns { reply with fingerprint := some "01:BD426B091F08731A" }) "not when a key is advertised"
+    let challenge := reply.challenge.getD ByteArray.empty
+    let (blob, sessionKey) ← drawBlob .s71200 publicKey challenge none (blobKeySigns reply)
+    let securityKey := SecurityKey.ofKeys .s71200 publicKey sessionKey blob
+    check (leNat (blob.extract 16 24) == securityKey.symmetricKey.id.toNat) "the setup announces the blob key's id"
+    let payload := setupSessionKeyPayload reply.sessionId securityKey.encode reply.serverSessionVersion
+      (setupQualifierForm reply)
+    let tiaEnd := (hexToBytes? "8241000300030000000004e88969001200000000896a001300896b0004000000000000").getD ByteArray.empty
+    check (payload.extract (payload.size - tiaEnd.size) payload.size == tiaEnd) "TIA Portal's end of the setup"
   -- The real CPU 1214C setup: its SecurityKey decodes, and its public key id is ours.
   let realSetup ← fixtureMessage "SetupSession (client-to-plc)"
   let realPayload := realSetup.extract 14 realSetup.size
