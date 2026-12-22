@@ -173,10 +173,12 @@ elements `A5`–`AA`, VLQ-element arrays and packed structs, which need a progra
 such data.
 
 **H4, an S7-1200 on FW V4.0.** Either the session works, or the reason it does not is
-recorded as a controller fact. *Blocked*: a CPU 1215C on FW V4.0 accepts s7commplus's
-SessionKey, then resets every request after setup, whatever framing variant s7commplus
-tries; the Lean client behaves the same way only if it builds the same frames. The next
-step needs a capture of TIA Portal talking to that CPU.
+recorded as a controller fact. *Reason found* on
+2026-12-22, from a capture of TIA Portal on a CPU 1215C (6ES7 215-1HG40-0XB0) and runs of
+s7commplus against it: that CPU advertises no public key and verifies V3 frames with the key
+inside the SecurityKey blob, not with the session key derived from it
+(`blobKeySigns`, gijzelaerr/s7commplus-python#335). s7commplus connects, browses and reads there
+now; this client does the same on the emulator, and has not been run on that CPU yet.
 
 ## Concurrency and time (TLA+)
 

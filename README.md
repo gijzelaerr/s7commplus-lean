@@ -23,7 +23,8 @@ controllers.
 | PLCSIM key family 03 | Emulator only: reads, writes, browse, password legitimation; renewal refused as s7commplus refuses it | None |
 
 Not yet met by a controller: the new TLS legitimation exchange (AES-256-CBC, with a user
-name), an S7-1200 on FW V4.0, and batch limits measured on hardware.
+name), an S7-1200 on FW V4.0 (this client passes the emulator's model of it, and the Python
+client with the same setup reads that CPU), and batch limits measured on hardware.
 [The completeness contract](docs/COMPLETENESS.md) lists every feature with what is
 proved, tested and seen on hardware, and the gates still open.
 
