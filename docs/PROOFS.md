@@ -593,13 +593,16 @@ block, and a data block's kind from its type info when it has no IdentES documen
 `LeanS7CommPlus.IdentEs` reads that document with the preset dictionaries passed in at run
 time: the `HeaderData` fields and the `DatablockType` that decides a data block's kind
 (`kindOfDatablockType_shared`, `kindOfDatablockType_instance_iff`,
-`kindOfDatablockType_udt_iff`), with the type info deciding when it has none
+`kindOfDatablockType_udt_iff`, `kindOfDatablockType_technologyObject_iff`), with the type info deciding when it has none
 (`details_typeInfo`) and no kind for other blocks (`details_not_db`). The fuzz kind `identes`
 compares these fields with s7commplus for mutated documents, and the five captured replies
 below are read with s7commplus's dictionaries and compared field by field. `objectAttributes_block` and
 `directAttributes_nested`: the block's own attributes are read back and the objects
-inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff` and
-`kindOfTypeInfo_udt_iff` state when each kind is given. Five replies of a CPU 1512SP
+inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff`,
+`kindOfTypeInfo_udt_iff` and `kindOfTypeInfo_technologyObject_iff` state when each kind is
+given. A technology object's DB (ClassId 4600, type info in `0x0204`, IdentES `IDBofFBT` of an
+`FBT`) and an instance DB of a system FB (type info in `0x0205`) were seen on one CPU 1512SP F-1
+PN FW V4.1.6; they are named parameters, as s7commplus has them. Five replies of a CPU 1512SP
 F-1 PN FW V1.8.4 (`fixtures/s7-1500-v1.8-block-properties.json`) seed the differential
 fuzzer against s7commplus's block-properties parser, and the CLI's `block-properties`
 reads them from the emulator.

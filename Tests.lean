@@ -666,6 +666,24 @@ def testBlockProperties : IO Unit := do
   check (kind (db 0x92000035 52) == some .unknown) "another DB's type info"
   check (kind (db 0x93000003 52) == some .instance) "instance DB"
   check (kind (db 0x91FD0003 52) == some .udt && kind (db 0x91FF0003 52) == some .udt) "UDT DBs"
+  check (kind (db 0x02050087 52) == some .instance) "instance DB of a system FB (F-runtime)"
+  check (kind (db 0x02040035 52) == some .technologyObject) "technology object's DB"
+  -- The SpeedAxis of a CPU 1512SP F-1 PN FW V4.1.6: DB 333, ClassId 4600 (lab, 2026-12-17)
+  let axis : List Item :=
+    [.objectStart 0x8A0E014D 4600 0 0 0, .attribute BlockAttribute.typeInfoRid (.scalar (.rid 0x02040035)), .objectEnd]
+  check (match blockProperties 0x8A0E014D axis with
+    | .ok p => p.blockType == some "DB" && p.dataBlockKind == some .technologyObject
+    | .error _ => false) "a technology object is a DB"
+  check (collectDataBlocks [.objectStart 3 0 0 0 0, .objectStart 0x8A0E014D 4600 0 0 0,
+      .attribute 2521 (.scalar (.uint 333)), .objectEnd, .objectEnd] 0 none == [(0x8A0E014D, "", 333)])
+    "collectDataBlocks lists a technology object's DB"
+  -- s7commplus typeinfo.SUPPORTED_SOFTDATATYPES
+  let browsed : List Nat := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 19, 20, 22, 40, 48, 49, 50, 51, 52, 53, 54,
+    55, 61, 62, 64, 65, 66, 128, 129, 130, 134, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 160,
+    161, 162, 163, 164, 168, 169, 170, 171, 173, 174, 175, 192, 193, 195, 196, 197, 200, 201, 208, 209, 210]
+  check ((List.range 256).all fun c => isBrowsedType (UInt8.ofNat c) == browsed.contains c) "browsed software datatypes"
+  check (processAreaRoots.map (·.1) == ["IArea", "QArea", "MArea", "S7Timers", "S7Counters"] &&
+    processAreaRoots.map (·.2.2) == [0x90010000, 0x90020000, 0x90030000, 0x90050000, 0x90060000]) "process areas"
   -- Only the block's own attributes count, the first of two, and only in an accepted form.
   let items : List Item :=
     [.objectStart 0x8A0E0034 2574 0 0 0, .objectStart 1 2 0 0 0,
@@ -3351,6 +3369,10 @@ def testIdentEs : IO Unit := do
   let d := details (p 2574 (some 0x92000005)) doc
   check (d.author == some "A" && d.version == some "0.2" && d.family == none) "header fields"
   check (d.dataBlockKind == some .udt && d.typeName == some "Motor" && d.typeNumber == some 7) "UDT-typed DB"
+  let axisDoc := (Xml.document "<IdentES><DatablockType type=\"IDBofFBT\" oftype=\"FBT\" /></IdentES>").toOption
+  let axis := details (p 4600 (some 0x02040035)) axisDoc
+  check (axis.dataBlockKind == some .technologyObject && axis.dataBlockType == some "IDBofFBT" && axis.typeName == none)
+    "technology object's DB"
   let fb := details (p 2578 none) doc
   check (fb.dataBlockKind == none && fb.typeName == none && fb.author == some "A") "an FB has no data block kind"
   let bare := details (p 2574 (some 0x92000005)) none

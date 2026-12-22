@@ -270,11 +270,28 @@ def leafRoot (roots : List (String × UInt32 × UInt32)) (name : String) (area :
   | .ok typeId => if typeId != 0 then roots ++ [(name, area, typeId)] else roots
   | .error _ => roots
 
-/-- Every leaf below `roots`, each name prefixed with its block's. -/
+/-- Whether s7commplus `browse()` lists a leaf of this software datatype as a readable tag
+    (`typeinfo.SUPPORTED_SOFTDATATYPES`). Containers and markers, such as the MultiFB (21)
+    member of a technology object's DB (the SpeedAxis of a CPU 1512SP F-1 PN FW V4.1.6), and
+    leaves such as TIMER, COUNTER or a BLOCK_* type are left out. -/
+def isBrowsedType (c : UInt8) : Bool :=
+  (1 ≤ c && c ≤ 14 && c != 13) || [19, 20, 22, 40, 61, 62, 134, 192, 193, 200, 201].contains c ||
+    (48 ≤ c && c ≤ 55) || (64 ≤ c && c ≤ 66) || (128 ≤ c && c ≤ 130) || (144 ≤ c && c ≤ 156) ||
+    (160 ≤ c && c ≤ 164) || (168 ≤ c && c ≤ 171) || (173 ≤ c && c ≤ 175) || (195 ≤ c && c ≤ 197) ||
+    (208 ≤ c && c ≤ 210)
+
+/-- The process areas s7commplus `browse()` lists after the data blocks: name, access area
+    and synthetic type-info id (`typeinfo.PROCESS_AREAS`). -/
+def processAreaRoots : List (String × UInt32 × UInt32) :=
+  [("IArea", 80, 0x90010000), ("QArea", 81, 0x90020000), ("MArea", 82, 0x90030000),
+    ("S7Timers", 84, 0x90050000), ("S7Counters", 83, 0x90060000)]
+
+/-- Every leaf below `roots` of a type `browse()` lists, each name prefixed with its root's. -/
 def rootLeaves (types : List TypeObject) (roots : List (String × UInt32 × UInt32)) :
     List (String × UInt32 × Leaf) :=
   roots.flatMap fun (name, area, typeId) =>
-    (leaves types typeId).map fun leaf => (name, area, { leaf with name := name ++ leaf.name })
+    ((leaves types typeId).filter (isBrowsedType ·.softdatatype)).map fun leaf =>
+      (name, area, { leaf with name := name ++ leaf.name })
 
 namespace SessionOps
 
@@ -300,14 +317,15 @@ def leafRoots : σ → List (String × UInt32 × UInt32) → List (UInt32 × Str
       let (session, result) ← ops.typeInfoIdResult session area
       leafRoots session (leafRoot roots name area result) rest
 
-/-- Every leaf of every data block, as s7commplus `browse()` lists them (data blocks
-    only): block name and leaf, access area, LIDs, software datatype. A block whose LID 1
-    the controller does not give is left out, as s7commplus does. -/
+/-- Every leaf of every data block, then of the process areas (`processAreaRoots`), as
+    s7commplus `browse()` lists them: root name and leaf, access area, LIDs, software
+    datatype. A block whose LID 1 the controller does not give is left out, as s7commplus
+    does. -/
 def allLeaves (session : σ) : m (σ × List (String × UInt32 × Leaf)) := do
   let (session, blocks) ← ops.listDataBlocks session
   let (session, roots) ← leafRoots ops session [] blocks
   let (session, types) ← ops.typeInformation session
-  pure (session, rootLeaves types roots)
+  pure (session, rootLeaves types (roots ++ processAreaRoots))
 
 /-- Read a tag by name, `Block.Member[index]...`: the block's type information gives the
     LID path (`resolveName`), then a symbolic read. -/
@@ -329,7 +347,7 @@ variable {σ : Type} [PlcSession σ]
 def symbolTable (session : σ) (block : String) : IO (σ × UInt32 × UInt32 × List TypeObject) :=
   (ops σ).symbolTable session block
 
-/-- Every leaf of every data block (`SessionOps.allLeaves`). -/
+/-- Every leaf of every data block and process area (`SessionOps.allLeaves`). -/
 def allLeaves (session : σ) : IO (σ × List (String × UInt32 × Leaf)) :=
   (ops σ).allLeaves session
 

@@ -56,6 +56,8 @@ def kindOfDatablockType (type : String) (ofType : Option String) : DataBlockKind
   if type == "SharedDB" then .global
   else if type == "IDBofFB" && ofType == some "FB" then .instance
   else if type == "DBOfType" && ofType == some "UDT" then .udt
+  -- a technology object's DB, such as a SpeedAxis (CPU 1512SP F-1 PN FW V4.1.6)
+  else if type == "IDBofFBT" && ofType == some "FBT" then .technologyObject
   else .unknown
 
 /-- What the IdentES document adds to a block's properties. -/
@@ -110,30 +112,17 @@ theorem kindOfDatablockType_shared (ofType : Option String) :
 theorem kindOfDatablockType_instance_iff (type : String) (ofType : Option String) :
     kindOfDatablockType type ofType = .instance ↔ type = "IDBofFB" ∧ ofType = some "FB" := by
   unfold kindOfDatablockType
-  by_cases h1 : type = "SharedDB"
-  · subst h1; simp
-  · by_cases h2 : type = "IDBofFB" ∧ ofType = some "FB"
-    · obtain ⟨rfl, rfl⟩ := h2; simp
-    · have h2' : ¬(type == "IDBofFB" && ofType == some "FB") = true := by
-        simpa [Bool.and_eq_true, beq_iff_eq] using h2
-      simp only [beq_iff_eq, h1, ite_false, h2', h2, iff_false]
-      split <;> simp_all <;> split <;> simp
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
 
 theorem kindOfDatablockType_udt_iff (type : String) (ofType : Option String) :
     kindOfDatablockType type ofType = .udt ↔ type = "DBOfType" ∧ ofType = some "UDT" := by
   unfold kindOfDatablockType
-  by_cases h1 : type = "SharedDB"
-  · subst h1; simp
-  · by_cases h2 : type = "IDBofFB" ∧ ofType = some "FB"
-    · obtain ⟨rfl, rfl⟩ := h2; simp
-    · have h2' : ¬(type == "IDBofFB" && ofType == some "FB") = true := by
-        simpa [Bool.and_eq_true, beq_iff_eq] using h2
-      simp only [beq_iff_eq, h1, ite_false, h2']
-      by_cases h3 : type = "DBOfType" ∧ ofType = some "UDT"
-      · obtain ⟨rfl, rfl⟩ := h3; simp
-      · have h3' : ¬(type == "DBOfType" && ofType == some "UDT") = true := by
-          simpa [Bool.and_eq_true, beq_iff_eq] using h3
-        simp [h3', h3]
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
+
+theorem kindOfDatablockType_technologyObject_iff (type : String) (ofType : Option String) :
+    kindOfDatablockType type ofType = .technologyObject ↔ type = "IDBofFBT" ∧ ofType = some "FBT" := by
+  unfold kindOfDatablockType
+  split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
 
 /-- A block that is no data block has no data block kind. -/
 theorem details_not_db (p : BlockProperties) (document : Option Xml.Element)
