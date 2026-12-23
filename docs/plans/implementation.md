@@ -1725,3 +1725,4 @@ A capture qualifies only the conversation it shows, as in s7-lean's H1 gate.
    The alternatives were codecs only (phases 1–3), or codecs plus the plain V1 client
    (phase 4). See [the 0.1.0 notes](../releases/0.1.0.md). Version 0.2.0 (everything
    on `main` up to #55, released 2026-12-09) is described in [its notes](../releases/0.2.0.md).
+   Version 0.3.0 (up to #131, released 2026-12-23) is described in [its notes](../releases/0.3.0.md).
