@@ -9,7 +9,9 @@ specified. It follows s7-lean's [contract](https://github.com/gijzelaerr/s7-lean
 Baseline: 2026-12-06, `main` at `d8179e0`. Version 0.1.0 was released on 2026-11-30; see
 [the 0.1.0 notes](releases/0.1.0.md). Version 0.2.0 was released on 2026-12-09; see
 [its notes](releases/0.2.0.md) and
-[the readiness record](../reports/release-readiness-0.2.0-2026-12-09.md). The phases, their results and the owner's decisions
+[the readiness record](../reports/release-readiness-0.2.0-2026-12-09.md). Version 0.3.0 was
+released on 2026-12-23; see [its notes](releases/0.3.0.md) and
+[the readiness record](../reports/release-readiness-0.3.0-2026-12-23.md). The phases, their results and the owner's decisions
 are in [the implementation plan](plans/implementation.md).
 
 ## Scope and meaning of completion

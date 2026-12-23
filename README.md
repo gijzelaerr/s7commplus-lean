@@ -18,7 +18,7 @@ controllers.
 | --- | --- | --- |
 | Plain V1 | Reads, writes, browse, fragmented replies | None: every tested CPU needs a SessionKey or TLS |
 | V1 SessionKey, key family 00 | Yes | CPU 1512SP F-1 PN FW V2.6.1 (browse, read, write, key renewal); CPU 1511-1 PN FW V2.9.9 without TLS; CPU 1512SP F-1 PN FW V1.8.4 (symbolic reads) |
-| V1 SessionKey, key family 01 | Yes | CPU 1211C FW V4.5.2 configured as V4.2: browse, read, write, renewal, and password legitimation (right password accepted, wrong one refused) |
+| V1 SessionKey, key family 01 | Yes | CPU 1211C FW V4.5.2 configured as V4.2: browse, read, write, renewal, and password legitimation (right password accepted, wrong one refused); CPU 1215C FW V4.0: browse and symbolic reads |
 | TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0 |
 | PLCSIM key family 03 | Emulator only: reads, writes, browse, password legitimation; renewal refused as s7commplus refuses it | None |
 
@@ -61,7 +61,7 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
 SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
-splitting a tag name's text into steps is tested, not proved (resolving the steps is); the
+the
 sockets, the random source and TLS itself (tls13-lean) are trusted. The IO code of the clients
 is proved on a trace of the wire: the request path (`ClientIO.exchange_ok`), the plain,
 SessionKey and TLS session setup (`ClientIO.openPlain_ok`, `SessionKeyIO.openSessionKey_ok`,
@@ -84,14 +84,14 @@ Besides the proofs, every change runs:
   ones on mutated input (no input may be accepted with a different value);
 - [`tla/`](tla/README.md): TLA+ models of the concurrent and long-lived behaviour (the
   asyncio client, key renewal, resubscribe, the sequence wrap, the session lifecycle),
-  checked by TLC. They found two bugs in s7commplus.
+  checked by TLC. They found four bugs in s7commplus.
 
 ## Build and use
 
 The toolchain is pinned in `lean-toolchain` and must match
 [s7-lean](https://github.com/gijzelaerr/s7-lean)'s, which this package depends on.
 
-[`conformance/v1/`](conformance/v1/README.md) is a corpus of decoder cases (10,946 today) with
+[`conformance/v1/`](conformance/v1/README.md) is a corpus of decoder cases (11,093 today) with
 the Lean decoders' answers, for implementations in other languages: each one provides
 a decoder oracle with the line protocol of `DecodeMain.lean`, and
 `python integration/conformance.py check-oracle ORACLE` must report every case passing.

@@ -1,5 +1,5 @@
 name = "s7commplus-lean"
-version = "0.2.0"
+version = "0.3.0"
 defaultTargets = ["LeanS7CommPlus"]
 
 # s7-lean (Lake package lean-s7) provides the byte cursor, big-endian codecs, TPKT/COTP and the
