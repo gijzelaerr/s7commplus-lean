@@ -45,7 +45,20 @@ class SessionKeyServer(S7CommPlusServer):
         )
 
 
-class BlobKeyServer(SessionKeyServer):
+class ProtectedSessionKeyServer(SessionKeyServer):
+    """A SessionKey emulator with a protection level that a legitimation lowers. The emulator
+    cannot check a SessionKey legitimation answer, so this test double takes any answer as
+    right and lowers the level to 1, or keeps it (`drops=False`) to stand for a refused one."""
+
+    drops = True
+
+    def _handle_set_var_substreamed(self, seq_num: int, session_id: int, request_data: bytes) -> bytes:
+        if self.drops and self._protection_level is not None:
+            self._session_legitimation(session_id).level = 1
+        return super()._handle_set_var_substreamed(seq_num, session_id, request_data)
+
+
+class BlobKeyServer(ProtectedSessionKeyServer):
     """An S7-1200 on FW V4.0 (CPU 1215C 6ES7 215-1HG40-0XB0): it sends a challenge but no public
     key id, and verifies frames with the key inside the SecurityKey blob instead of the one
     derived from it (gijzelaerr/s7commplus-python#335). It is only tested with the V2
@@ -75,12 +88,19 @@ class BlobKeyServer(SessionKeyServer):
 
 
 def make_server(
-    max_response_pdu: int | None = None, fingerprint: str = FINGERPRINT, blob_key_signs: bool = False
-) -> SessionKeyServer:
-    server_class = BlobKeyServer if blob_key_signs else SessionKeyServer
-    return server_class(
+    max_response_pdu: int | None = None,
+    fingerprint: str = FINGERPRINT,
+    blob_key_signs: bool = False,
+    level: int | None = 3,
+    drops: bool = True,
+) -> ProtectedSessionKeyServer:
+    server_class = BlobKeyServer if blob_key_signs else ProtectedSessionKeyServer
+    server = server_class(
         public_key_fingerprint=fingerprint,
         session_challenge=CHALLENGE,
         session_key=KEY2 if blob_key_signs else SESSION_KEY,
         max_response_pdu=max_response_pdu,
+        protection_level=level,
     )
+    server.drops = drops
+    return server

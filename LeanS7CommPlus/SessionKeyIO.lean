@@ -12,14 +12,17 @@ can send and for every value the random source can give:
   client, carrying the echo and the encoding of the blob and session key one draw gave
   (`SecurityKey.ofKeys`), and the key is installed only after the controller accepted that
   setup (`setupReplyAccepted`), and it is the session key of that same draw.
-* `SessionKeyIO.legitimate_ok` — a legitimation reads the challenge with the family's
-  request, answers with what the draw made of the controller's 20-byte challenge, and
-  succeeds only on a reply `legitimationAccepted` takes.
 * `SessionKeyIO.openSessionKey_ok` — a successful setup sends exactly the requests
   `sessionKeyRequests` lists, in that order, and no other frame: the SessionKey setup, the
-  activation for the families that send one, the two legitimation requests exactly when a
-  password is given, then the protection-level read. So no request carries a password
-  answer before the controller accepted the SessionKey setup, and none without a password.
+  activation for the families that send one, then the protection-level read. It takes no
+  password, so probing keys never sends an answer.
+* `SessionKeyIO.legitimate_ok` — a legitimation reads the challenge, answers with what the
+  draw made of the controller's 20-byte challenge, and succeeds only on a reply
+  `legitimationAccepted` takes.
+* `SessionKeyIO.finishSessionKey_ok` — finishing the session sends nothing without a
+  password or on a controller whose protection level already grants full access; otherwise
+  it sends exactly `legitimationRequests` and succeeds only when the level read after is
+  below the one before, which is the result it records.
 
 What is not covered: the blob and legitimation cryptography itself (`SessionKeyAssurance`,
 the known answers), the random source, and the sockets.
@@ -71,14 +74,14 @@ def DrawsSilent (draws : SessionKeyDraws TraceM) : Prop :=
     Silent (draws.legitimation family publicKey sessionKey password challenge))
 
 /-- The requests of a SessionKey setup, in order. -/
-def sessionKeyRequests (family : KeyFamily) (echo key : ByteArray) (form : QualifierForm)
-    (answer : Option ByteArray) : List Request :=
+def sessionKeyRequests (family : KeyFamily) (echo key : ByteArray) (form : QualifierForm) : List Request :=
   [.setupSessionKey echo key form] ++
   (if sendsActivation family then [.activate] else []) ++
-  (match answer with
-    | some answer => [legitimationChallengeRequest family, .legitimate answer]
-    | none => []) ++
-  [.getVarSubstreamed AttributeId.effectiveProtectionLevel]
+  [protectionLevelRead]
+
+/-- The requests of a password legitimation, in order. -/
+def legitimationRequests (answer : ByteArray) : List Request :=
+  [legitimationChallengeRequest, .legitimate answer, protectionLevelRead]
 
 /-- The SessionKey setup proper: the first frame is the input client's SessionKey setup of
     the drawn blob and session key; it succeeds only on an accepted reply, and then installs
@@ -107,7 +110,7 @@ theorem setupSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dr
   exact ⟨blob, t₀, frame, rest, stepped, setupReply, t₁, hb, hp, hs, ha', rfl,
     by rw [← ht', ht₂, hsent, h₀]⟩
 
-/-- A successful legitimation read the challenge with the family's request, answered with
+/-- A successful legitimation read the challenge, answered with
     the draw's answer to the controller's 20-byte challenge, and the controller accepted it. -/
 theorem legitimate_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent draws) {client next : Client}
     {family : KeyFamily} {publicKey sessionKey : ByteArray} {password : String} {t t' : Trace}
@@ -116,7 +119,7 @@ theorem legitimate_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent draws) 
       legitimationChallengeOf challengeReply = .ok challenge ∧
       (∃ t₁ t₂, draws.legitimation family publicKey sessionKey password challenge t₁ = .ok answer t₂) ∧
       legitimationAccepted reply = .ok () ∧
-      SentRequests t t' [legitimationChallengeRequest family, .legitimate answer] := by
+      SentRequests t t' [legitimationChallengeRequest, .legitimate answer] := by
   unfold Client.legitimateW at h
   obtain ⟨⟨c₁, payload⟩, t₁, hs₁, h⟩ := bind_ok h
   obtain ⟨challenge, t₂, hc, h⟩ := bind_ok h
@@ -149,24 +152,28 @@ theorem activate_ok {client next : Client} {family : KeyFamily} {t t' : Trace}
     obtain ⟨-, rfl⟩ := pure_ok h
     exact sentRequests_nil rfl
 
+theorem readProtectionLevel_ok {client next : Client} {t t' : Trace}
+    (h : client.readProtectionLevelW traceWire t = .ok next t') : SentRequests t t' [protectionLevelRead] := by
+  unfold Client.readProtectionLevelW at h
+  obtain ⟨⟨c, reply⟩, t₁, hs, h⟩ := bind_ok h
+  obtain ⟨-, rfl⟩ := pure_ok h
+  exact sentRequests_step hs
+
 /-- A successful SessionKey setup sends exactly `sessionKeyRequests` of the fingerprint's
-    family, the echo, the draw's blob and session key, and a legitimation answer exactly
-    when a password is given; its first frame is the input client's SessionKey setup, and
-    the controller accepted it. -/
+    family, the echo and the draw's blob and session key; its first frame is the input
+    client's SessionKey setup, and the controller accepted it. -/
 theorem openSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent draws) {client next : Client}
-    {reply : CreateObjectReply} {challenge : ByteArray} {fingerprint : String} {password : Option String}
-    {t t' : Trace}
-    (h : client.openSessionKeyW traceWire draws reply challenge fingerprint password t = .ok next t') :
-    ∃ family keyId publicKey blob sessionKey t₀ answer setupFrame rest,
+    {reply : CreateObjectReply} {challenge : ByteArray} {fingerprint : String} {t t' : Trace}
+    (h : client.openSessionKeyW traceWire draws reply challenge fingerprint t = .ok next t') :
+    ∃ family keyId publicKey blob sessionKey t₀ setupFrame rest,
       parseFingerprint fingerprint = some (family, keyId) ∧
       publicKey? fingerprint = some publicKey ∧
       draws.blob family publicKey challenge t = .ok (blob, sessionKey) t₀ ∧
-      answer.isSome = password.isSome ∧
       client.prepare (.setupSessionKey (sessionKeyEcho family reply.serverSessionVersion)
         (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply)) = some (setupFrame, rest) ∧
       (∃ frames : List ByteArray, t'.sent = (t.sent.push setupFrame) ++ frames.toArray) ∧
       SentRequests t t' (sessionKeyRequests family (sessionKeyEcho family reply.serverSessionVersion)
-        (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply) answer) := by
+        (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply)) := by
   unfold Client.openSessionKeyW at h
   obtain ⟨⟨family, keyId⟩, hp⟩ : ∃ parsed, parseFingerprint fingerprint = some parsed := by
     cases hp' : parseFingerprint fingerprint with
@@ -186,49 +193,65 @@ theorem openSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dra
   have sSetup : SentRequests t t₁ [.setupSessionKey (sessionKeyEcho family reply.serverSessionVersion)
       (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply)] :=
     ⟨[setupFrame], by simp [hsent], .cons ⟨client, rest, hprep⟩ .nil⟩
-  have finish : ∀ (answer : Option ByteArray) (t₃ : Trace), answer.isSome = password.isSome →
-      SentRequests t₂ t₃ (match answer with
-        | some answer => [legitimationChallengeRequest family, .legitimate answer]
-        | none => []) →
-      SentRequests t₃ t' [.getVarSubstreamed AttributeId.effectiveProtectionLevel] →
-      ∃ family' keyId' publicKey' blob' sessionKey' t₀' answer' setupFrame' rest',
-        parseFingerprint fingerprint = some (family', keyId') ∧
-        publicKey? fingerprint = some publicKey' ∧
-        draws.blob family' publicKey' challenge t = .ok (blob', sessionKey') t₀' ∧
-        answer'.isSome = password.isSome ∧
-        client.prepare (.setupSessionKey (sessionKeyEcho family' reply.serverSessionVersion)
-          (SecurityKey.ofKeys family' publicKey' sessionKey' blob').encode (setupQualifierForm reply)) = some (setupFrame', rest') ∧
-        (∃ frames : List ByteArray, t'.sent = (t.sent.push setupFrame') ++ frames.toArray) ∧
-        SentRequests t t' (sessionKeyRequests family' (sessionKeyEcho family' reply.serverSessionVersion)
-          (SecurityKey.ofKeys family' publicKey' sessionKey' blob').encode (setupQualifierForm reply) answer') := by
-    intro answer t₃ hanswer sLeg sProt
-    refine ⟨family, keyId, publicKey, blob, sessionKey, t₀, answer, setupFrame, rest, hp, hk, hb, hanswer,
-      hprep, ?_, ?_⟩
-    · obtain ⟨frames, e, -⟩ := sentRequests_append sAct (sentRequests_append sLeg sProt)
-      exact ⟨frames, by rw [e, hsent]⟩
-    · unfold sessionKeyRequests
-      simpa [List.append_assoc] using
-        sentRequests_append sSetup (sentRequests_append sAct (sentRequests_append sLeg sProt))
-  revert h finish
-  cases password with
+  have sLevel := readProtectionLevel_ok h
+  refine ⟨family, keyId, publicKey, blob, sessionKey, t₀, setupFrame, rest, hp, hk, hb, hprep, ?_, ?_⟩
+  · obtain ⟨frames, e, -⟩ := sentRequests_append sAct sLevel
+    exact ⟨frames, by rw [e, hsent]⟩
+  · unfold sessionKeyRequests
+    simpa [List.append_assoc] using sentRequests_append sSetup (sentRequests_append sAct sLevel)
+
+/-- Finishing a SessionKey session, whatever the controller answers, succeeds in one of
+    three ways: without a (non-empty) password it sends nothing; at full access it sends
+    nothing and records the level; otherwise it sends exactly `legitimationRequests` and
+    the level read after them is below the one read before. -/
+theorem finishSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent draws) {client next : Client}
+    {password : Option String} {t t' : Trace}
+    (h : client.finishSessionKeyW traceWire draws password t = .ok next t') :
+    (password.filter (!·.isEmpty) = none ∧ t'.sent = t.sent ∧ next.legitimation = client.legitimation) ∨
+    (∃ level full, client.protectionLevel = some level ∧ t'.sent = t.sent ∧
+      next.legitimation = some (.notNeeded level full)) ∨
+    (∃ secret answer before after dropped, password.filter (!·.isEmpty) = some secret ∧
+      client.protectionLevel = some before ∧ 1 < before ∧ next.protectionLevel = some after ∧
+      next.legitimation = some (.legitimated before after dropped) ∧
+      SentRequests t t' (legitimationRequests answer)) := by
+  unfold Client.finishSessionKeyW at h
+  cases ho : client.keyOwner with
+  | none => simp only [ho] at h; exact absurd h failW_not_ok
+  | some owner =>
+  cases hk : client.keyed with
+  | none => simp only [ho, hk] at h; exact absurd h failW_not_ok
+  | some keyed =>
+  simp only [ho, hk] at h
+  cases hpw : password.filter (!·.isEmpty) with
   | none =>
-    intro h finish
-    obtain ⟨c₃, t₃, hpure, h⟩ := bind_ok h
-    obtain ⟨-, ht₃⟩ := pure_ok hpure
-    obtain ⟨⟨c₄, payload⟩, t₄, hprot, h⟩ := bind_ok h
-    obtain ⟨-, ht'⟩ := pure_ok h
-    refine finish none t₃ rfl (sentRequests_nil (by rw [ht₃])) ?_
-    obtain ⟨frames, e, hf⟩ := sentRequests_step hprot
-    exact ⟨frames, by rw [← ht', e], hf⟩
-  | some password =>
-    intro h finish
-    obtain ⟨c₃, t₃, hleg, h⟩ := bind_ok h
+    simp only [hpw] at h
+    obtain ⟨rfl, rfl⟩ := pure_ok h
+    exact .inl ⟨rfl, rfl, rfl⟩
+  | some secret =>
+  simp only [hpw] at h
+  cases hl : client.protectionLevel with
+  | none => simp only [hl] at h; exact absurd h failW_not_ok
+  | some before =>
+  simp only [hl] at h
+  split at h
+  · rename_i full
+    obtain ⟨rfl, rfl⟩ := pure_ok h
+    exact .inr (.inl ⟨before, full, rfl, rfl, rfl⟩)
+  · rename_i notFull
+    obtain ⟨c₁, t₁, hleg, h⟩ := bind_ok h
     obtain ⟨answer, -, -, -, -, -, -, sLeg⟩ := legitimate_ok hd hleg
-    obtain ⟨⟨c₄, payload⟩, t₄, hprot, h⟩ := bind_ok h
-    obtain ⟨-, ht'⟩ := pure_ok h
-    refine finish (some answer) t₃ rfl sLeg ?_
-    obtain ⟨frames, e, hf⟩ := sentRequests_step hprot
-    exact ⟨frames, by rw [← ht', e], hf⟩
+    obtain ⟨c₂, t₂, hlevel, h⟩ := bind_ok h
+    have sLevel := readProtectionLevel_ok hlevel
+    cases ha : c₂.protectionLevel with
+    | none => simp only [ha] at h; exact absurd h failW_not_ok
+    | some after =>
+      simp only [ha] at h
+      split at h
+      · rename_i dropped
+        obtain ⟨rfl, rfl⟩ := pure_ok h
+        exact .inr (.inr ⟨secret, answer, before, after, dropped, rfl, rfl, UInt32.not_le.mp notFull, rfl, rfl,
+          by simpa [legitimationRequests] using sentRequests_append sLeg sLevel⟩)
+      · exact absurd h failW_not_ok
 
 end SessionKeyIO
 end LeanS7CommPlus

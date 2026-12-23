@@ -1246,11 +1246,7 @@ def testSessionKeyWire : IO Unit := do
     let some (activationFrame, _, ready, keyed) := ready.sendKeyed keyed .activate
       | throw <| IO.userError "activation"
     check (activationFrame == emulatorFrame 6) "emulator activation frame"
-    let afterPassword := keyed.skipAfterLegitimation .s71200 true
-    check (afterPassword.counters.read == keyed.counters.read + 1 &&
-        afterPassword.counters.write == keyed.counters.write)
-      "after a password legitimation the S7-1200 skips only the read IntegrityId"
-    let keyed := keyed.skipAfterLegitimation .s71200
+    let keyed := (keyed.skipFirstRead .s71200).skipFirstWrite .s71200
     let some (protectionFrame, _, ready, keyed) := ready.sendKeyed keyed (.getVarSubstreamed 1842)
       | throw <| IO.userError "protection level"
     check (protectionFrame == emulatorFrame 10) "emulator protection-level frame"
@@ -1670,6 +1666,7 @@ def testReplyIntegrityIds : IO Unit := do
   check (replyIntegrityId .plcsim read 1 4 == none) "PLCSIM replies are not checked"
   check (replyIntegrityId .s71500 (.legitimate (bytes #[0])) 0 3 == none) "an S7-1500 legitimation reply is not checked"
   check (replyIntegrityId .s71500 (.getVarSubstreamedV1 303) 0 2 == none) "only an S7-1200 gets the V1 challenge read"
+  check (replyIntegrityId .s71200 (.getVarSubstreamedV1 303) 1 3 == none) "the V1 challenge read holds only for id 0"
   check (tlsReplyIntegrityId read 1 4 == some 5) "a TLS read reply (CPU 1511-1 PN FW V2.9.9: 05)"
   check (tlsReplyIntegrityId write 0 6 == none) "a TLS write reply is not checked"
   -- EXPLORE: the id after the return value and the ExploreId, also in a refusal (TIA Portal
@@ -1770,14 +1767,24 @@ def testReplyIntegrityIdSessions : IO Unit := do
       state := (next, keyed')
     pure state
   -- CPU 1211C FW V4.5.2 (family 01), no password: no activation, both counters skip one.
-  let plain := keyed.skipAfterLegitimation .s71200 false
+  let opened := keyed.skipFirstRead .s71200
+  let plain := opened.skipFirstWrite .s71200
   let _ ← run .s71200 "CPU 1211C read" start plain [(.getVarSubstreamed 1842, 3), (read, 5)]
   let _ ← run .s71200 "CPU 1211C write" start plain [(.getVarSubstreamed 1842, 3), (write, 4)]
-  -- With a password: the challenge read and the answer, then only the read counter skips.
+  -- With a password, as captured: the V1 challenge read with id 0 and the answer, then the
+  -- level read with id 2, since the controller took the challenge read's id as 1.
   let (session, legitimated) ← run .s71200 "CPU 1211C legitimation" start keyed
     [(.getVarSubstreamedV1 303, 3), (.legitimate (bytes #[0]), 3)]
-  let _ ← run .s71200 "CPU 1211C after legitimation" session (legitimated.skipAfterLegitimation .s71200 true)
+  let _ ← run .s71200 "CPU 1211C after legitimation" session (legitimated.skipFirstRead .s71200)
     [(.getVarSubstreamed 1842, 6), (read, 8)]
+  -- CPU 1215C FW V4.0 (family 01), 2026-12-23: level, challenge, level, in the generic
+  -- layout with ids 1, 2 and 3, as the client reads them around a legitimation.
+  let _ ← run .s71200 "CPU 1215C level and challenge" start opened
+    [(protectionLevelRead, 3), (legitimationChallengeRequest, 5), (protectionLevelRead, 7)]
+  -- CPU 1512SP F-1 PN FW V1.8.4 (family 00), the same day: level and challenge after the activation.
+  let (session, activated) ← run .s71500 "CPU 1512SP activation" start keyed [(.activate, 4)]
+  let _ ← run .s71500 "CPU 1512SP level and challenge" session activated
+    [(protectionLevelRead, 3), (legitimationChallengeRequest, 5)]
   -- CPU 1512SP F-1 PN FW V1.8.4 (family 00): the activation, then the write counter
   -- continues from the next sequence number; a renewal, then a read.
   let (session, activated) ← run .s71500 "CPU 1512SP activation" start keyed [(.activate, 4)]

@@ -270,6 +270,31 @@ keyed read matched s7commplus. Three facts s7commplus already had made the rest 
 
 With these the CLI browses, reads, writes (read back and restored) and renews the key on that CPU.
 
+## Protection level around a SessionKey legitimation
+
+The client reads the protection level (address 1842) before a password legitimation and after
+it, and the level must drop, as over TLS. No level is an error; full access (1 or lower) sends
+nothing. The password goes only to the session of the accepted key, once.
+
+Runs on 2026-12-23, read-only, on two CPUs at full access, settled the request layout:
+
+- **CPU 1215C FW V4.0 (family 01).** The S7-1200 challenge layout (`getVarSubstreamedV1`) after a
+  level read makes the CPU reset the connection. In that layout the CPU reads the constant `01`
+  as the IntegrityId and the client's id 0 as fill, so it works only as the first keyed read.
+  In the generic layout, level, challenge and level with read ids 1, 2 and 3 at sequence 2, 3
+  and 4 were answered with ids 3, 5 and 7. The client now uses the generic layout.
+- **The first read id is 1** on family 01 (`Keyed.skipFirstRead`). The skip s7commplus makes
+  after the legitimation step is the same fact: its challenge read counts as id 1.
+- **CPU 1512SP F-1 PN FW V1.8.4 (family 00).** Level and challenge with ids 0 and 1 at sequence 3
+  and 4 were answered with ids 3 and 5.
+- **This client on both.** With no password, and with one (not sent, since both CPUs grant full
+  access), with and without a renewal: CPU state, clock and browse. The renewal sends the same
+  level read, challenge read and next write id as a legitimation, with another write.
+
+**Not run:** the whole sequence with a password, on either family. It needs a SessionKey CPU
+with an access-level password: the right one must report `legitimated, protection level N -> M`
+and then read and write; a wrong one must end the session.
+
 ## Phase 10 results (a real S7-1500)
 
 The CLI ran against a CPU 1512SP F-1 PN (6ES7 512-1SK01-0AB0), FW V2.6.1, key family 00,
@@ -665,7 +690,7 @@ injection for the emulator, and the public-key table shipped as data.
   steps only the read counter, anything else only the write counter),
   `Keyed.openReply_sound`, and `Session.ready_only_after_setup` now with the SessionKey
   setup as the second way to a ready session. The S7-1200 skip of one id on both
-  counters after the legitimation step is `Keyed.skipAfterLegitimation`.
+  counters is `Keyed.skipFirstRead` and `Keyed.skipFirstWrite`.
 - **Real controller.** The CPU 1214C capture (s7commplus#136): its SecurityKey
   decodes, its public key id is `keyId` of the bundled `01:BD426B091F08731A` key, its
   symmetric flags are `0x10101`, and its SetupSession payload, activation and
