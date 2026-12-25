@@ -347,19 +347,51 @@ theorem writeItems_ok {client next : Client} {items : List (ItemAddress × Value
   rw [ht₁] at s
   exact ⟨requests, replies, hp, sentRequests_silent s (by rw [← ht', ht₃]), k, l, e, hm⟩
 
+/-- What `checkSizes` accepts: every value has the size at its position. -/
+theorem checkSizes_ok {sizes : List UInt32} {results : List (Except UInt64 ByteArray)}
+    (h : checkSizes sizes results = .ok ()) :
+    ∀ entry ∈ sizes.zip results, ∀ data, entry.2 = .ok data → data.size = entry.1.toNat := by
+  induction sizes generalizing results with
+  | nil => simp
+  | cons size sizes ih =>
+    cases results with
+    | nil => simp
+    | cons result results =>
+      cases result with
+      | error code =>
+        intro entry he data hd
+        rcases List.mem_cons.mp he with rfl | he
+        · cases hd
+        · exact ih h entry he data hd
+      | ok value =>
+        unfold checkSizes at h
+        cases hs : sizedBytes size value with
+        | error message => rw [hs] at h; cases h
+        | ok out =>
+          rw [hs] at h
+          obtain ⟨rfl, hsize⟩ := OperationsIO.sizedBytes_ok hs
+          intro entry he data hd
+          rcases List.mem_cons.mp he with rfl | he
+          · cases hd; exact hsize
+          · exact ih h entry he data hd
+
 theorem readDbMulti_ok {client next : Client} {ranges : List (UInt16 × UInt32 × UInt32)} {limits : BatchLimits}
     {results : List (Except UInt64 ByteArray)} {t t' : Trace}
     (h : traceOps.readDbMulti client ranges limits t = .ok (next, results) t') :
     ∃ requests,
       planReads limits client.frameOverhead client.qualifierForm
         (ranges.map fun (db, start, size) => ItemAddress.db db start size) = .ok requests ∧
-      SentRequests t t' (requests.map .read) ∧ SameKind client next := by
+      SentRequests t t' (requests.map .read) ∧ SameKind client next ∧
+      ∀ entry ∈ (ranges.map fun (_, _, size) => size).zip results, ∀ data,
+        entry.2 = .ok data → data.size = entry.1.toNat := by
   unfold SessionOps.readDbMulti at h
   obtain ⟨⟨stepped, items⟩, t₁, hr, h₁⟩ := bind_ok h
-  obtain ⟨he, ht'⟩ := pure_ok h₁
+  obtain ⟨_, t₂, hc, h₂⟩ := bind_ok h₁
+  obtain ⟨hc, ht₂⟩ := orFailTextW_ok hc
+  obtain ⟨he, ht'⟩ := pure_ok h₂
   cases he
   obtain ⟨requests, -, hp, s, k, -⟩ := readItems_ok hr
-  exact ⟨requests, hp, sentRequests_silent s (by rw [ht']), k⟩
+  exact ⟨requests, hp, sentRequests_silent s (by rw [← ht', ht₂]), k, checkSizes_ok hc⟩
 
 theorem writeDbMulti_ok {client next : Client} {items : List (UInt16 × UInt32 × ByteArray)} {limits : BatchLimits}
     {errors : List (Option UInt64)} {t t' : Trace}

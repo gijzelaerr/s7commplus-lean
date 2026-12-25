@@ -704,7 +704,9 @@ runs them on a trace. `OperationsIO.readBlob_sends`, `OperationsIO.writeBlob_sen
 `OperationsIO.readCpuState_sends`, `OperationsIO.setClock_sends` and the other `_sends`
 theorems: each sends exactly the frame `Client.prepare` makes of its one request, or nothing.
 `OperationsIO.readBlob_ok`: a read returns only the bytes of the reply's single BLOB result
-(`blobOfResults`). `OperationsIO.writeBlob_ok` with `OperationsIO.writeReplyAccepted_ok`: a
+(`blobOfResults`). `OperationsIO.readDb_ok_size`, `OperationsIO.readArea_ok_size` and
+`MultiIO.readDbMulti_ok`: a read of a byte range that succeeds returned exactly the size it
+asked for (`sizedBytes`); any other answer fails it. `OperationsIO.writeBlob_ok` with `OperationsIO.writeReplyAccepted_ok`: a
 write returns only when the reply's return value is zero and it names no item error.
 `OperationsIO.readSymbolicResult_ok`, `OperationsIO.listDataBlocks_ok`,
 `OperationsIO.readCpuState_ok`, `OperationsIO.readBlockProperties_ok`,
