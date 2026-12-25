@@ -1678,6 +1678,11 @@ def blobOfResults : List ItemResult → Except String ByteArray
   | [.error code] => .error s!"read failed with PLC error {showCode code}"
   | _ => .error "read returned no result"
 
+/-- The bytes of a read value, refused unless there are the `size` that were asked for. -/
+def sizedBytes (size : UInt32) (data : ByteArray) : Except String ByteArray :=
+  if data.size = size.toNat then .ok data
+  else .error s!"the PLC returned {data.size} bytes for a read of {size}"
+
 /-- Whether `SessionOps.writeBlob` takes a write reply as success: return value zero and
     no item error. -/
 def writeReplyAccepted (reply : WriteReply) : Except String Unit :=
@@ -1787,9 +1792,15 @@ def writeBlob (session : σ) (address : ItemAddress) (data : ByteArray) : m σ :
   orFailTextW (writeReplyAccepted reply)
   pure session
 
+/-- `readBlob`, refusing a value that is not `size` bytes. -/
+def readSizedBlob (session : σ) (address : ItemAddress) (size : UInt32) : m (σ × ByteArray) := do
+  let (session, data) ← ops.readBlob session address
+  let data ← orFailTextW (sizedBytes size data)
+  pure (session, data)
+
 /-- Read `size` bytes at `start` of data block `db`. -/
 def readDb (session : σ) (db : UInt16) (start size : UInt32) : m (σ × ByteArray) :=
-  ops.readBlob session (ItemAddress.db db start size)
+  ops.readSizedBlob session (ItemAddress.db db start size) size
 
 /-- Write bytes at `start` of data block `db`. -/
 def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : m σ :=
@@ -1797,7 +1808,7 @@ def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : m
 
 /-- Read `size` bytes at `start` of a controller area (s7commplus `read_area`). -/
 def readArea (session : σ) (area : ControllerArea) (start size : UInt32) : m (σ × ByteArray) :=
-  ops.readBlob session (ItemAddress.area area.rid start size)
+  ops.readSizedBlob session (ItemAddress.area area.rid start size) size
 
 /-- Write bytes at `start` of a controller area (s7commplus `write_area` with its default
     BLOB datatype). -/
