@@ -863,7 +863,9 @@ through the proved tree codec), the SessionKey setup, the activation and the
 protection-level read, and keyed sessions that seal every request with HMAC-SHA256
 and the next IntegrityId of its counter (`Session.sendKeyed_spec`,
 `Session.sendKeyed_opens`, `Session.sendKeyed_counter`) and accept a reply only if it
-is the state-resume sealing of its message (`Keyed.openReply_sound`). The real CPU
+is the sealing of its message under the state-resume or the feed-forward chain, or, from an
+S7-1200, with a tag of its own on each fragment (`Keyed.openReply_sound`,
+`Keyed.openReply_chained`). The real CPU
 1214C SetupSession, activation and protection-level read re-encode byte for byte;
 against the emulator, every request frame equals the Python client's, tags included.
 The public-key table and key ids derive from HarpoS7 (MIT, `LICENSE-HarpoS7`).

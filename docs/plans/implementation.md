@@ -263,7 +263,7 @@ keyed read matched s7commplus. Three facts s7commplus already had made the rest 
   carried write id 2 where the CPU expects 1, and was refused with a fatal SystemEvent.
 - **A multi-fragment reply may chain its tags differently.** The CPU's EXPLORE reply in two
   fragments did not open under the state-resume chain; `Keyed.openReply` now tries state-resume,
-  per-fragment and feed-forward, as s7commplus does, and `Keyed.openReply_sound` states that an
+  feed-forward and, for an S7-1200, per-fragment, as s7commplus does, and `Keyed.openReply_sound` states that an
   accepted reply is the sealing of its message under one of them.
 - **The renewal reads its challenge with the generic GetVarSubstreamed layout**, not the S7-1200
   legitimation layout, which the CPU answered with a reset.

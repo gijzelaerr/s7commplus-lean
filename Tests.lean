@@ -1227,7 +1227,7 @@ def testSessionKeyWire : IO Unit := do
   -- The real activation, protection-level read, read and write messages carry the
   -- IntegrityIds of the keyed counters.
   let realSession : Session := { phase := .ready, sessionId := 0x39b, sequence := 3 }
-  let keyed := Keyed.install testKey
+  let keyed := Keyed.install testKey .s71500
   let activation ← fixtureMessage "request function 0x04F2 (client-to-plc)"
   check (realSession.keyedMessage .activate 0 == activation) "real activation message"
   let protection ← fixtureMessage "request function 0x0586 (client-to-plc)"
@@ -1684,7 +1684,7 @@ def testReplyIntegrityIds : IO Unit := do
   let errorReply : ResponseHeader := { opcode := 0x32, function := errorFunction, sequence := 3, transportFlags := 0x34 }
   check (checkReplyTo read (some 5) errorReply (hexBytes "8104")).toBool "a generic error reply is not checked"
   -- Opening a keyed reply: the HMAC, then the id.
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let reply := sealV3 keyed.mac (hexBytes "320000054c0000000334" ++ hexBytes "0001001400040200000000000500000000")
   check (keyed.openReplyTo read (some 5) reply).toBool "a keyed read reply with IntegrityId 5 opens"
   match keyed.openReplyTo read (some 4) reply with
@@ -1757,7 +1757,7 @@ def testReplyIntegrityIdSessions : IO Unit := do
       keyQualifier := 0 }
   -- After CreateObject (sequence 0) and the SessionKey setup (sequence 1).
   let start : Session := { phase := .ready, sessionId := 0x70400000, sequence := 2 }
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let run (family : KeyFamily) (label : String) (session : Session) (keyed : Keyed)
       (steps : List (Request × UInt32)) : IO (Session × Keyed) := do
     let mut state := (session, keyed)
@@ -1838,7 +1838,7 @@ def testS71200Controller : IO Unit := do
   check (!sendsActivation .s71200) "an S7-1200 session is not activated"
   check (sendsActivation .s71500) "an S7-1500 session is"
   -- A two-fragment reply opens under each chain s7commplus accepts, and not when changed.
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let pieces := [hexBytes "320000004bb0000000534000000000106a1", hexBytes "a3816900150a504c4350726f6772616d"]
   for (label, sealed) in [("state-resume", sealFragments (.stateResume keyed.sessionKey) pieces),
       ("per-fragment", sealFragments (.independent keyed.mac) pieces),
@@ -1847,6 +1847,10 @@ def testS71200Controller : IO Unit := do
     | .ok message => check (message == joinFragments pieces) s!"{label} reply opens to its message"
     | .error _ => throw <| IO.userError s!"{label} reply refused"
     check (keyed.openReply (flipByte sealed 40)).toBool.not s!"{label} reply with a changed byte refused"
+    -- Only an S7-1200 may tag each fragment on its own.
+    for family in [KeyFamily.s71500, .plcsim] do
+      check ((({ keyed with family } : Keyed).openReply sealed).toBool == (label != "per-fragment"))
+        s!"{label} reply of another family"
 
 /-- Facts from the first run against a real controller, a CPU 1512SP F-1 PN FW V2.6.1
     (key family 00, V1 SessionKey, no TLS), on 2026-11-29. -/
@@ -1856,7 +1860,7 @@ def testS71500Controller : IO Unit := do
   check ((Request.read { addresses := [], form := .vlq, keyQualifier := 0 }).integrityTail == 4)
     "other requests keep four"
   -- The write counter continues from the activation: activation 3, first write 4.
-  let keyed : Keyed := { sessionKey := ByteArray.empty, counters := { read := 1, write := 1 } }
+  let keyed : Keyed := { sessionKey := ByteArray.empty, counters := { read := 1, write := 1 }, family := .s71500 }
   let after := keyed.continueAfterActivation .s71500 4
   check (after.counters.write == 4 && after.counters.read == 1) "S7-1500: writes continue at 4"
   check ((keyed.continueAfterActivation .s71200 4).counters == keyed.counters)
@@ -1914,7 +1918,7 @@ def testLegitimation : IO Unit := do
       | throw <| IO.userError "setup"
     check (setupFrame == frame 4) "setup frame with a Lean-built blob"
     let ready : Session := { phase := .ready, sessionId := reply.sessionId, sequence := 3 }
-    let some (activation, _, ready, keyed) := ready.sendKeyed (Keyed.install sessionKey) .activate
+    let some (activation, _, ready, keyed) := ready.sendKeyed (Keyed.install sessionKey .s71500) .activate
       | throw <| IO.userError "activation"
     check (activation == frame 6) "activation frame"
     let some (challengeRead, _, ready, keyed) := ready.sendKeyed keyed (.getVarSubstreamedV1 303)
@@ -1983,7 +1987,7 @@ def testRenewal : IO Unit := do
   let challenge := seqBytes 20 1 0
   let some publicKey := publicKey? "01:BD426B091F08731A" | throw <| IO.userError "public key"
   let oldKey := deriveSessionKey key2 challenge
-  let keyed : Keyed := { sessionKey := oldKey, counters := { read := 2, write := 2 } }
+  let keyed : Keyed := { sessionKey := oldKey, counters := { read := 2, write := 2 }, family := .s71500 }
   let session : Session := { phase := .ready, sessionId := 1, sequence := 5 }
   let some (challengeRead, _, session, keyed) := session.sendKeyed keyed (.getVarSubstreamedV1 303)
     | throw <| IO.userError "challenge read"

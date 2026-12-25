@@ -675,7 +675,7 @@ def Client.setupSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client 
   let securityKey := SecurityKey.ofKeys family publicKey sessionKey blob
   let (client, setupReply) ← client.stepW wire (.setupSessionKey echo securityKey.encode form)
   orFailTextW (setupReplyAccepted setupReply)
-  pure ({ client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }, sessionKey)
+  pure ({ client with keyed := some (Keyed.install sessionKey family), keyOwner := some (family, publicKey) }, sessionKey)
 
 /-- The activation request after the SessionKey setup, for the families that send one. -/
 def Client.activateW (wire : Wire m) (client : Client) (family : KeyFamily) : m Client :=
