@@ -7,6 +7,7 @@ import LeanS7CommPlus.KeyedSession
 import LeanS7CommPlus.KeyDerivation
 import LeanS7CommPlus.Blob
 import LeanS7CommPlus.Legitimation
+import LeanS7CommPlus.KeyedLegitimation
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
@@ -102,6 +103,11 @@ structure Client where
   timeoutMs : Option Nat
   /-- The kind of peer, for where its keyed replies carry their IntegrityId. -/
   peer : PeerProfile := .controller
+  /-- The effective protection level last read while opening a SessionKey session, `none`
+      when the PLC did not report one. -/
+  protectionLevel : Option UInt32 := none
+  /-- What the password legitimation of a SessionKey session did, when one was asked for. -/
+  legitimation : Option KeyedLegitimation := none
   /-- The CreateObject reply of this session, for its session information. -/
   createReply : Option CreateObjectReply := none
   /-- Notification messages that arrived while waiting for replies, oldest first, at
@@ -625,11 +631,12 @@ def Client.ioDraws (testKey2 : Option ByteArray) (key2Signs : Bool := false) : S
     else drawBlob family publicKey challenge testKey2 key2Signs
   legitimation := drawLegitimationAnswer
 
-/-- The request that reads the legitimation challenge (address 303): an S7-1200 reads it
-    with the V1 object qualifier. -/
-def legitimationChallengeRequest (family : KeyFamily) : Request :=
-  if family = .s71200 then .getVarSubstreamedV1 AttributeId.serverSessionRequest
-  else .getVarSubstreamed AttributeId.serverSessionRequest
+/-- The request that reads the legitimation challenge (address 303): the generic layout for
+    every key family, as TIA Portal reads it on a CPU 1211C FW V4.5.2 and as
+    `Client.renewSessionKey` reads the renewal's. The S7-1200 layout
+    (`Request.getVarSubstreamedV1`) works only as the first keyed read of a session (see
+    `replyIntegrityId`), and the protection level is read before this. -/
+def legitimationChallengeRequest : Request := .getVarSubstreamed AttributeId.serverSessionRequest
 
 /-- The legitimation challenge in a reply, refused unless it is 20 bytes. -/
 def legitimationChallengeOf (payload : ByteArray) : Except String ByteArray :=
@@ -660,7 +667,7 @@ variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
     address 303, write the answer to address 1846, and fail if the controller refuses it. -/
 def Client.legitimateW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (family : KeyFamily)
     (publicKey sessionKey : ByteArray) (password : String) : m Client := do
-  let (client, payload) ← client.stepW wire (legitimationChallengeRequest family)
+  let (client, payload) ← client.stepW wire legitimationChallengeRequest
   let challenge ← orFailTextW (legitimationChallengeOf payload)
   let answer ← draws.legitimation family publicKey sessionKey password challenge
   let (client, reply) ← client.stepW wire (.legitimate answer)
@@ -684,25 +691,55 @@ def Client.activateW (wire : Wire m) (client : Client) (family : KeyFamily) : m 
     pure client
   else pure client
 
+/-- Read the effective protection level over `wire` and keep it in the client. -/
+def Client.readProtectionLevelW (wire : Wire m) (client : Client) : m Client := do
+  let (client, reply) ← client.stepW wire protectionLevelRead
+  pure { client with protectionLevel := (decodeProtectionLevel reply).toOption }
+
 /-- `Client.openSessionKey` over `wire`, with the draws given. -/
 def Client.openSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (reply : CreateObjectReply)
-    (challenge : ByteArray) (fingerprint : String) (password : Option String) : m Client := do
+    (challenge : ByteArray) (fingerprint : String) : m Client := do
   let some (family, _) := parseFingerprint fingerprint
     | failW s!"unsupported fingerprint {fingerprint}"
   let some publicKey := publicKey? fingerprint
     | failW s!"no bundled public key for {fingerprint}"
-  let (client, sessionKey) ← client.setupSessionKeyW wire draws family publicKey challenge
+  let (client, _) ← client.setupSessionKeyW wire draws family publicKey challenge
     (sessionKeyEcho family reply.serverSessionVersion) (setupQualifierForm reply)
   let client ← client.activateW wire family
   let client := { client with
-    keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
-  let client ← match password with
-    | some password => client.legitimateW wire draws family publicKey sessionKey password
-    | none => pure client
-  let client := { client with
-    keyed := client.keyed.map (Keyed.skipAfterLegitimation · family password.isSome) }
-  let (client, _) ← client.stepW wire (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
-  pure client
+    keyed := client.keyed.map fun (keyed : Keyed) =>
+      (keyed.continueAfterActivation family client.session.sequence).skipFirstRead family }
+  client.readProtectionLevelW wire
+
+/-- Leave a session as one without a password: an S7-1200 skips the first write id. -/
+def Client.withoutLegitimation (client : Client) (family : KeyFamily) : Client :=
+  { client with keyed := client.keyed.map (Keyed.skipFirstWrite · family) }
+
+/-- Finish an opened SessionKey session over `wire`. Without a password, or with an empty
+    one, nothing is sent, as in s7commplus. With one, the protection level read while
+    opening decides: no level is an error, full access (1 or lower) sends nothing, and
+    otherwise the password is legitimated (`Client.legitimateW`) and the level read again,
+    which must be lower. -/
+def Client.finishSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client)
+    (password : Option String) : m Client := do
+  let some (family, publicKey) := client.keyOwner | failW "not a SessionKey session"
+  let some keyed := client.keyed | failW "not a SessionKey session"
+  match password.filter (!·.isEmpty) with
+  | none => pure (client.withoutLegitimation family)
+  | some password =>
+    let some before := client.protectionLevel
+      | failW "the PLC does not report a protection level, so a legitimation cannot be verified"
+    if full : before ≤ 1 then
+      pure { client.withoutLegitimation family with legitimation := some (.notNeeded before full) }
+    else
+      let client ← client.legitimateW wire draws family publicKey keyed.sessionKey password
+      let client ← client.readProtectionLevelW wire
+      match client.protectionLevel with
+      | none => failW "the legitimation cannot be verified: the PLC stopped reporting its protection level"
+      | some after =>
+        if dropped : after < before then
+          pure { client with legitimation := some (.legitimated before after dropped) }
+        else failW s!"the legitimation failed (wrong password?): protection level {before} before it, {after} after"
 
 end Wire
 
@@ -714,9 +751,9 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
   client.legitimateW client.ioWire (Client.ioDraws none) family publicKey sessionKey password
 
 /-- Open a V1 SessionKey session (S7-1200 FW < V4.5, S7-1500 FW 2.6–2.9, families 00
-    and 01): build the blob and derive the session key, then the SessionKey setup, the
-    activation, the legitimation when a password is given, and the protection-level
-    read, then V3 frames throughout.
+    and 01) up to its protection-level read: build the blob and derive the session key,
+    then the SessionKey setup, the activation and the level read, in V3 frames from the
+    setup on. `Client.finishSessionKey` then legitimates a password.
 
     PLCSIM (key family 03) builds its 216-byte blob (`Plcsim.plcsimBlob`), echoes the
     ServerSessionVersion with the S7-1500's elements 315-318
@@ -727,8 +764,16 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
     which holds a configured session key: the session key must be the one derived from
     a key2 the emulator knows. Every other draw is random either way. -/
 def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challenge : ByteArray)
-    (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client :=
-  client.openSessionKeyW client.ioWire (Client.ioDraws testKey2 (blobKeySigns reply)) reply challenge fingerprint password
+    (fingerprint : String) (testKey2 : Option ByteArray) : IO Client :=
+  client.openSessionKeyW client.ioWire (Client.ioDraws testKey2 (blobKeySigns reply)) reply challenge fingerprint
+
+/-- `Client.finishSessionKeyW` on the client's socket; the connection is closed when it
+    fails. -/
+def Client.finishSessionKey (client : Client) (password : Option String) : IO Client := do
+  try client.finishSessionKeyW client.ioWire (Client.ioDraws none) password
+  catch error =>
+    try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
+    throw error
 
 /-- What probing bundled keys does with connections: open a fresh one (CreateObject),
     close one, and run the SessionKey setup with one candidate key on one. -/
@@ -758,19 +803,20 @@ def Client.openWithCandidatesW {m : Type → Type} [Monad m] [MonadExcept IO.Err
         Client.openWithCandidatesW ops client reply rest
 
 /-- `ProbeOps` on real connections to `host`. Closing ignores a failure, since the
-    connection is given up anyway. -/
+    connection is given up anyway. No password is sent while probing: a legitimation is
+    tried once, on the session of the accepted key (`Client.openKeyed`). -/
 def Client.ioProbeOps (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) : ProbeOps IO where
+    (testKey2 : Option ByteArray) (peer : PeerProfile) : ProbeOps IO where
   create := Client.create host port timeoutMs peer
   close client := try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
-  openKey client reply challenge fingerprint := client.openSessionKey reply challenge fingerprint testKey2 password
+  openKey client reply challenge fingerprint := client.openSessionKey reply challenge fingerprint testKey2
 
 /-- Open a session with each candidate key in turn, a fresh connection for every one
     after the first, until a controller accepts one (`Client.openWithCandidatesW`). -/
 def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) :
+    (testKey2 : Option ByteArray) (peer : PeerProfile) :
     Client → CreateObjectReply → List String → IO Client :=
-  Client.openWithCandidatesW (Client.ioProbeOps host port timeoutMs testKey2 password peer)
+  Client.openWithCandidatesW (Client.ioProbeOps host port timeoutMs testKey2 peer)
 
 def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArray)
     (password : Option String) (timeoutMs : Option Nat) (peer : PeerProfile) : IO Client := do
@@ -779,8 +825,8 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
     | throw <| IO.userError "the controller sends no session challenge"
   if challenge.size < 18 then
     throw <| IO.userError s!"session challenge of {challenge.size} bytes is too short"
-  match reply.fingerprint with
-  | some fingerprint => client.openSessionKey reply challenge fingerprint testKey2 password
+  let client ← match reply.fingerprint with
+  | some fingerprint => client.openSessionKey reply challenge fingerprint testKey2
   | none =>
     -- A CPU 1512SP F-1 PN on FW V1.8.4 advertises no key. TIA Portal then uses the
     -- S7-1500 key 00:181B7B0847D11694, which the controller accepts (s7commplus
@@ -788,13 +834,14 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
     -- keys on fresh sessions, as s7commplus does, and the S7-1200 keys for a CPU 1215C on FW
     -- V4.0, which advertises none either (gijzelaerr/s7commplus-python#335).
     if namesS71500 reply.serverSessionVersion then
-      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
+      Client.openWithCandidates host port timeoutMs testKey2 peer client reply
         (familyFingerprints .s71500)
     else if blobKeySigns reply then
-      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
+      Client.openWithCandidates host port timeoutMs testKey2 peer client reply
         (familyFingerprints .s71200)
     else
       throw <| IO.userError "the controller advertises no public-key fingerprint"
+  client.finishSessionKey password
 
 /-- Open a V1 SessionKey session, legitimated with `password` when one is given. -/
 def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)

@@ -86,18 +86,23 @@ def Keyed.continueAfterActivation (keyed : Keyed) (family : KeyFamily) (nextSequ
     { keyed with counters := { keyed.counters with write := nextSequence.toUInt32 } }
   else keyed
 
-/-- An S7-1200 (key family 01) expects its counters further on after the legitimation
-    step (s7commplus `_skip_integrity_ids_after_legitimation`). Without a password both
-    skip one id: an S7-1215C on FW V4.2 resets on the next id of either (the #136
-    capture shows the same ids). After a password legitimation (`legitimated`) only the
-    read counter skips one: a CPU 1211C FW V4.5.2 configured as V4.2 then takes reads and
-    writes, and refuses the first write with a fatal SystemEvent when the write counter
-    skips too (s7commplus run of 2026-11-30). -/
-def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) (legitimated : Bool := false) :
-    Keyed :=
-  if family = .s71200 then
-    let write := if legitimated then keyed.counters.write else keyed.counters.write + 1
-    { keyed with counters := { read := keyed.counters.read + 1, write := write } }
+/-- An S7-1200 (key family 01) takes 1 as the first read IntegrityId of a session, and every
+    read after it counts on from there: a CPU 1215C FW V4.0 (run of 2026-12-23) also takes a
+    first read with id 0, but then wants 1 and resets the connection on 2, and an S7-1215C
+    on FW V4.2 resets on a first data read one id too low (s7commplus#136). s7commplus gets
+    the same ids from a skip after the setup or the legitimation
+    (`_skip_integrity_ids_after_legitimation`): its challenge read already carries id 1 (see
+    `replyIntegrityId`). -/
+def Keyed.skipFirstRead (keyed : Keyed) (family : KeyFamily) : Keyed :=
+  if family = .s71200 then { keyed with counters := { keyed.counters with read := keyed.counters.read + 1 } }
+  else keyed
+
+/-- Without a password legitimation, an S7-1200's first write carries id 1 as well (the
+    #136 capture shows the ids). After one it carries the next id, also 1, since the answer
+    took id 0: a CPU 1211C FW V4.5.2 configured as V4.2 refuses the first write with a
+    fatal SystemEvent when the counter skips then too (s7commplus run of 2026-11-30). -/
+def Keyed.skipFirstWrite (keyed : Keyed) (family : KeyFamily) : Keyed :=
+  if family = .s71200 then { keyed with counters := { keyed.counters with write := keyed.counters.write + 1 } }
   else keyed
 
 /-- Check a keyed reply, possibly fragmented, and return its message. A multi-fragment
@@ -250,10 +255,15 @@ Captures fix what a controller's reply id is worth, not only where it sits. -/
     - the session activation: its key qualifier is the sequence number, and the reply
       id is twice the sequence number (S7-1500 FW V1.8.4 and V2.9.9 in Lean sessions,
       reply id 4 at sequence 2; the CPU 1214C fixture, 6 at sequence 3);
-    - the S7-1200 legitimation challenge read (`getVarSubstreamedV1`): the reply id is
-      one plus the sequence number (CPU 1211C FW V4.5.2, reply id 3 at sequence 2). Lean
-      sends it only with read id 0, so the captures do not separate one plus the
-      sequence number from the read id plus one plus the sequence number.
+    - the S7-1200 challenge read (`getVarSubstreamedV1`), which s7commplus sends as the
+      first keyed read, with id 0: the reply id is one plus the sequence number (CPU 1211C
+      FW V4.5.2, reply id 3 at sequence 2). The constant `01` before the id is what the
+      controller reads as the id, and the id 0 with the three bytes after it as the fill.
+      So the layout holds only for id 0: a CPU 1215C FW V4.0 resets the connection when it
+      follows a level read and carries id 1, and answers it when the counter's id replaces
+      the constant, with that id plus the sequence number (run of 2026-12-23). The client
+      therefore reads the challenge in the generic layout (`legitimationChallengeRequest`),
+      which that CPU answers by the rule too.
 
     PLCSIM (key family 03), the legitimation on an S7-1500, and the requests Lean never
     sends keyed are not covered. Of those, TIA Portal's GetLink and DeleteObject replies
@@ -271,7 +281,8 @@ def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt3
     | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .getVariableOf .. | .renewSessionKey _ =>
       some (requestId + sequence.toUInt32)
     | .activate => some (sequence.toUInt32 + sequence.toUInt32)
-    | .getVarSubstreamedV1 _ => if family = .s71200 then some (1 + sequence.toUInt32) else none
+    | .getVarSubstreamedV1 _ =>
+      if family = .s71200 && requestId = 0 then some (1 + sequence.toUInt32) else none
     | .legitimate _ => if family = .s71200 then some (requestId + sequence.toUInt32) else none
     | _ => none
 

@@ -737,8 +737,11 @@ after an accepted SetupSession reply, is that draw's session key. `SessionKeyIO.
 a legitimation answers what the draw made of the controller's 20-byte challenge and succeeds
 only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup sends exactly
 `sessionKeyRequests` (SessionKey setup, the activation for the families that send one, the
-two legitimation requests exactly when a password is given, the protection-level read), in
-that order, and no other frame. The theorems hold for any draws, so also for a controller
+protection-level read), in that order, and no other frame. `SessionKeyIO.finishSessionKey_ok`:
+what follows sends nothing without a password or at full access, and otherwise the two
+legitimation requests and a second level read, whose level is below the first
+([KeyedLegitimation](../LeanS7CommPlus/KeyedLegitimation.lean) carries that fact in its
+result). The theorems hold for any draws, so also for a controller
 whose blob key signs (`blobKeySigns`), where the session key is key2 and the setup ends with the
 V2 object qualifier (`setupQualifierForm`).
 
