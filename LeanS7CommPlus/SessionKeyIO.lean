@@ -93,7 +93,7 @@ theorem setupSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dr
       stepOf client (.setupSessionKey echo (SecurityKey.ofKeys family publicKey sessionKey blob).encode form) t₀ =
         .ok (stepped, setupReply) t₁ ∧
       setupReplyAccepted setupReply = .ok () ∧
-      next = { stepped with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) } ∧
+      next = { stepped with keyed := some (Keyed.install sessionKey family), keyOwner := some (family, publicKey) } ∧
       t'.sent = t.sent.push setupFrame := by
   unfold Client.setupSessionKeyW at h
   obtain ⟨⟨blob, key⟩, t₀, hb, h⟩ := bind_ok h
