@@ -43,6 +43,6 @@ Commands:
 | `set-clock NS --allow-control`, `set-operating-state STOP\|RUN --allow-control` | Set the PLC clock (nanoseconds since 1970, UTC) or switch the CPU to STOP or RUN and wait until it gets there. Refused without `--allow-control` |
 
 `s7commplus-lean-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,
-using [tls13-lean](https://github.com/gijzelaerr/tls13-lean) (pure Lean over HACL*; needs
+using [tls13-lean](https://github.com/pb64-lean/tls13-lean) (pure Lean over HACL*; needs
 a C compiler, Linux). Most current S7-1500s and S7-1200s from FW V4.3 accept only TLS
 sessions; the plain CLI reports their SERVICE_TLS_ONLY refusal.

@@ -4,10 +4,10 @@ An optional package that runs an S7CommPlus session over TLS 1.3, for S7-1200 fr
 V4.3 and S7-1500 from FW V2.9. It is a separate Lake package so that the library, its
 proofs and its CI need no native dependency.
 
-The TLS 1.3 client is [tls13-lean](https://github.com/gijzelaerr/tls13-lean) (Apache-2.0),
+The TLS 1.3 client is [tls13-lean](https://github.com/pb64-lean/tls13-lean) (Apache-2.0),
 a sans-I/O state machine in Lean whose primitives come from HACL* (C). It offers
-`TLS_AES_128_GCM_SHA256` and `TLS_CHACHA20_POLY1305_SHA256` with X25519 and P-256 key
-shares, handles a HelloRetryRequest, checks the server's CertificateVerify signature and
+`TLS_CHACHA20_POLY1305_SHA256`, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`
+with X25519 and P-256 key shares, handles a HelloRetryRequest, checks the server's CertificateVerify signature and
 provides the RFC 8446 exporter. It verifies no certificate chain here: PLC certificates
 are self-signed or come from a project CA, so the client pins the leaf certificate.
 
@@ -24,9 +24,10 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
 
 ## Build
 
-Tested on Linux. tls13-lean compiles HACL* with the system C compiler, and the first
-build downloads the pinned HACL* archive and checks its SHA-256, so it needs `cc`, `curl`,
-`tar`, `sha256sum` (or `shasum`) and network access. No OpenSSL.
+Tested on Linux. tls13-lean compiles HACL*, BearSSL, fiat-crypto and mlkem-native with
+the system C compiler, and the first build downloads their pinned archives and checks
+their SHA-256, so it needs `cc`, `curl`, `tar`, `sha256sum` (or `shasum`) and network
+access. No OpenSSL.
 
 ```console
 cd tls

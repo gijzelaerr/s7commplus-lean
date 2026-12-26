@@ -4,7 +4,7 @@ import Tls.Client
 /-!
 # A TLS 1.3 engine over caller-supplied bytes
 
-The TLS 1.3 client of [tls13-lean](https://github.com/gijzelaerr/tls13-lean), a sans-I/O
+The TLS 1.3 client of [tls13-lean](https://github.com/pb64-lean/tls13-lean), a sans-I/O
 state machine in Lean over HACL* primitives. S7CommPlus carries TLS records as the payload
 of COTP data units after InitSSL, so the engine must not own the socket: the caller feeds
 it the records the PLC sent and drains the records to send. `Engine` keeps the client's
@@ -47,8 +47,9 @@ private partial def randomP256Scalar : IO ByteArray := do
   | none => randomP256Scalar
 
 /-- A new engine whose ClientHello waits for `drain`; `serverName` may be empty (no
-    SNI). It offers `TLS_AES_128_GCM_SHA256` and `TLS_CHACHA20_POLY1305_SHA256` with
-    X25519 and P-256 key shares; the random and the private scalars come from
+    SNI). It offers tls13-lean's default cipher suites (`TLS_CHACHA20_POLY1305_SHA256`,
+    `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384`) with X25519 and P-256 key
+    shares; the random and the private scalars come from
     `IO.getRandomBytes`. -/
 def Engine.new (serverName : String) : IO Engine := do
   let config : _root_.Tls.Client.Config := {
@@ -100,14 +101,15 @@ def Engine.read (engine : Engine) : IO ByteArray :=
 def Engine.peerCertificate (engine : Engine) : IO ByteArray :=
   return (← engine.state.get).client.leafCertificate?.getD .empty
 
-/-- The cipher suite of a record AEAD, as OpenSSL names it. -/
-def suiteName : _root_.Tls.Record.Aead → String
-  | .aes128Gcm => "TLS_AES_128_GCM_SHA256"
-  | .chacha20Poly1305 => "TLS_CHACHA20_POLY1305_SHA256"
+/-- A TLS 1.3 cipher suite, as OpenSSL names it. -/
+def suiteName : _root_.Tls.CipherSuite → String
+  | .aes128GcmSha256 => "TLS_AES_128_GCM_SHA256"
+  | .aes256GcmSha384 => "TLS_AES_256_GCM_SHA384"
+  | .chacha20Poly1305Sha256 => "TLS_CHACHA20_POLY1305_SHA256"
 
 /-- The negotiated version and cipher suite. -/
 def Engine.description (engine : Engine) : IO String :=
-  return s!"TLSv1.3 {suiteName (← engine.state.get).client.aead}"
+  return s!"TLSv1.3 {suiteName (← engine.state.get).client.suite}"
 
 /-- `length` bytes of the RFC 8446 exporter for `label`, with no context. -/
 def Engine.exportKeyingMaterial (engine : Engine) (label : String) (length : UInt32) :

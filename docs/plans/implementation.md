@@ -765,6 +765,14 @@ the Python emulator with TLS (session setup, browse, a write, a wrong pin) in CI
 2026-12-12 also a read and the decoding of the write reply (see the 2026-12-12 section). The CLI's read,
 write and browse over this engine on hardware are still to be run.
 
+**2026-12-21: tls13-lean from upstream.** The Lake build, the client HelloRetryRequest and
+the OpenSSL client interop that `gijzelaerr/tls13-lean` carried are now on
+`pb64-lean/tls13-lean`'s `main` (095c691), so `tls/lakefile.lean` requires that repository
+instead of the fork. The client state names its negotiated suite `suite : CipherSuite`
+(formerly `aead : Record.Aead`), and the default offer adds `TLS_AES_256_GCM_SHA384`;
+`Engine` follows both. Upstream pins Lean v4.35.0; Lake builds it with this repository's
+toolchain.
+
 ## Legitimation over TLS
 
 Added on 2026-11-30, ported from s7commplus `authenticate()` at commit 8c530f8. The pure
@@ -1709,7 +1717,7 @@ A capture qualifies only the conversation it shows, as in s7-lean's H1 gate.
    SHA-256 and HMAC-SHA256 (phase 5d). TLS stays out of scope; the SessionKey handshake,
    with AES, is planned as phase 7.* *Revised 2026-11-29: TLS by option (b), OpenSSL
    behind a C shim in the optional `tls/` package (phase 6 result).* *Revised 2026-11-30: TLS by
-   [tls13-lean](https://github.com/gijzelaerr/tls13-lean), a pure-Lean TLS 1.3 client over
+   [tls13-lean](https://github.com/pb64-lean/tls13-lean), a pure-Lean TLS 1.3 client over
    HACL*, which replaces the OpenSSL shim (#39) and ran on two real S7-1500s.* Lean core has no SHA,
    HMAC, AES or TLS. Options for later:
    (a) pure-Lean implementations, checked only against known-answer vectors from

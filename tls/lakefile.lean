@@ -12,7 +12,7 @@ package «s7commplus-lean-tls»
 require «s7commplus-lean» from ".."
 
 -- Follows main; lake-manifest.json records the commit.
-require «tls13-lean» from git "https://github.com/gijzelaerr/tls13-lean" @ "main"
+require «tls13-lean» from git "https://github.com/pb64-lean/tls13-lean" @ "main"
 
 lean_lib LeanS7CommPlusTls
 

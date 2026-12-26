@@ -1,11 +1,11 @@
 {"version": "1.3.0",
  "packagesDir": ".lake/packages",
  "packages":
- [{"url": "https://github.com/gijzelaerr/tls13-lean",
+ [{"url": "https://github.com/pb64-lean/tls13-lean",
    "type": "git",
    "subDir": null,
    "scope": "",
-   "rev": "e385c24d464140d10b51ecd36c8710cbc9e7dbed",
+   "rev": "095c691004df908bd4774575664135ffc03d177f",
    "name": "«tls13-lean»",
    "manifestFile": "lake-manifest.json",
    "inputRev": "main",
