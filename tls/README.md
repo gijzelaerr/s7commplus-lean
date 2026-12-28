@@ -142,4 +142,5 @@ SetVariable. So `--password` against it must fail cleanly. A subclass of it in
 write, and covers the legacy and new responses, with and without a user name, a wrong
 password, full access and unsupported firmware. It compares each response with
 s7commplus's own, using the exporter secret from its side of the session. Legitimation
-over TLS has met one PLC, in the legacy exchange (see the plan).
+over TLS has met real PLCs in both exchanges (gate H2 in
+[COMPLETENESS.md](../docs/COMPLETENESS.md)).

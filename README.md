@@ -19,7 +19,7 @@ controllers.
 | Plain V1 | Reads, writes, browse, fragmented replies | None: every tested CPU needs a SessionKey or TLS |
 | V1 SessionKey, key family 00 | Yes | CPU 1512SP F-1 PN FW V2.6.1 (browse, read, write, key renewal); CPU 1511-1 PN FW V2.9.9 without TLS; CPU 1512SP F-1 PN FW V1.8.4 (symbolic reads) |
 | V1 SessionKey, key family 01 | Yes | CPU 1211C FW V4.5.2 configured as V4.2: browse, read, write, renewal, and password legitimation (right password accepted, wrong one refused); CPU 1215C FW V4.0: browse and symbolic reads |
-| TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0 |
+| TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0; the new exchange with a user name on a CPU 1211C FW V4.7 and a CPU 1512SP F-1 PN FW V4.1 |
 | PLCSIM key family 03 | Emulator only: reads, writes, browse, password legitimation; renewal refused as s7commplus refuses it | None |
 
 Not yet met by a controller: the new TLS legitimation exchange (AES-256-CBC, with a user
