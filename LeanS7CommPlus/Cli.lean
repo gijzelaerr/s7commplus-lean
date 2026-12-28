@@ -127,7 +127,7 @@ def commandUsage : String :=
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | " ++
-    "reconnect | subscribe-reconnect COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT) [; COMMAND...]"
+    "reconnect | subscribe-reconnect COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)

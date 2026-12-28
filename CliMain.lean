@@ -34,7 +34,7 @@ open LeanS7 LeanS7CommPlus LeanS7CommPlus.Cli
 
 def usage : String :=
   "usage: s7commplus-lean-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] " ++
-    "[--auto-reconnect] " ++ commandUsage
+    "[--auto-reconnect] " ++ commandUsage ++ " [; COMMAND...]"
 
 /-- A lost connection, as s7commplus's `S7ConnectionError`: a disconnect or a socket
     failure, not a timeout. Windows reports a send on a reset socket as an invalid

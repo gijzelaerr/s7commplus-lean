@@ -2,7 +2,7 @@ import LeanS7CommPlusTls
 
 /-!
     s7commplus-lean-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
-        [--emulator] [--max-items N] [--max-request-bytes N] HOST PORT COMMAND...
+        [--emulator] [--max-items N] [--max-request-bytes N] HOST PORT COMMAND
 
 Opens an S7CommPlus session over TLS and runs one command. The commands, their output
 and the batch limits are those of the plain client (`LeanS7CommPlus.Cli`): `read`,
