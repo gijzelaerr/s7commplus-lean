@@ -837,9 +837,9 @@ s7commplus emulator sends the same values (gijzelaerr/s7commplus-python#288)
 in its own places (`emulatorReplyIdFill`), so
 `integration/run.py` and `tls/integration.py` check them too.
 
-### SHA-256 and HMAC-SHA256
+### SHA-256, SHA-1 and HMAC-SHA256
 
-Module: `LeanS7CommPlus.Sha256`.
+Modules: `LeanS7CommPlus.Sha256`, `LeanS7CommPlus.Fips180`, `LeanS7CommPlus.Fips180Assurance`.
 
 Checked against Python's
 `hashlib` and `hmac` on 48 known-answer vectors and RFC 4231. `Mac.hmacSha256` is the
@@ -853,8 +853,15 @@ The structure is proved: `Hmac.sha256_eq` is RFC 2104's two nested hashes,
 the block key (zero-padded, or hashed first), and `Hmac.sha256_zero_extend` that zero
 bytes appended to a short key leave the MAC unchanged. The message padding is FIPS
 180-4's: `Sha256.zeroCount_spec` (the fewest zeros that fill the block),
-`Sha256.pad_prefix` and `Sha256.pad_length` (the big-endian bit count last). The
-compression function is not proved equal to FIPS 180-4, and is not constant-time.
+`Sha256.pad_prefix` and `Sha256.pad_length` (the big-endian bit count last).
+
+`Fips180` writes SHA-256 and SHA-1 as FIPS 180-4 does, on bits and 32-bit words:
+`Fips180.sha256_eq` and `Fips180.sha1_eq` prove that `Sha256.hash` and `Sha1.hash` compute
+them, and `Fips180.hashFrom_eq` that `Sha256.hashFrom` continues the computation from any
+hash value, as the state-resume chain needs. `Fips180.k256_roots` and
+`Fips180.initial256_roots` check the constants against their definition (fractional parts of
+roots of the first primes), `Fips180.zeros_least` that the padding is the shortest. The code
+is not constant-time.
 
 ### SessionKey sessions, wire layer
 
@@ -1027,10 +1034,10 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
 
 ## Not proved
 
-- The cryptographic primitives (AES-128, AES-256-CBC, the PRESENT-80 variant, the curve
-  ladder, the GF(2¹²⁸) checksum, SHA-1, SHA-256, HMAC) are checked against known-answer
-  vectors from Python and RFC 4231 only; none is proved equal to its standard, and none
-  is constant-time. Only output sizes are proved.
+- The cryptographic primitives AES-128, AES-256-CBC, the PRESENT-80 variant, the curve
+  ladder and the GF(2¹²⁸) checksum are checked against known-answer vectors from Python
+  only; none of them is proved equal to its standard. SHA-1, SHA-256 and HMAC are
+  (`Fips180.sha256_eq`, `Fips180.sha1_eq`, `Hmac.sha256_eq`). None is constant-time.
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup

@@ -57,10 +57,11 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | CPU state, block properties, identification | `CpuState`, `BlockProperties`, `Identification` | `cpuState_run_iff`, `kindOfTypeInfo_global_iff`, `decodeImRecord_canonical` |
 | Session state machines | `Session`, `KeyedSession` | `Session.send_spec`, `Session.receive_spec`, `Session.ready_only_after_setup`, `Session.sendKeyed_spec`, `Keyed.openReply_sound`, `Keyed.finishRenewal_spec` |
 | V3 integrity and IntegrityIds | `Integrity`, `IntegrityId` | `openV3_sealV3`, `openFragments_sound`, `IntegrityCounters.ids_nodup`, `checkReplyIntegrityId_ends` |
+| SHA-256, SHA-1, HMAC | `Fips180`, `Fips180Assurance`, `Sha256` | `Fips180.sha256_eq`, `Fips180.sha1_eq` (the code computes the hashes FIPS 180-4 defines, bit for bit), `Fips180.k256_roots`, `Hmac.sha256_eq` |
 | Legitimation | `Legitimation`, `TlsLegitimation` | `legitimationRefused_iff`, `legitimationOutcome_ok_iff`, `legitimate_omsSecret_after_response` |
 
-**Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
-SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time; the
+**Not proved:** the cryptographic primitives AES, PRESENT and the curve ladder are
+checked against known-answer vectors only, and none of the primitives is constant-time; the
 sockets and the random source are trusted. Over TLS, that data comes from the PLC whose
 certificate is pinned is proved on tls13-lean's proofs, if the cryptography holds
 ([tls/](tls/README.md#what-is-proved)). The IO code of the clients
