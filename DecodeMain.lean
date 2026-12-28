@@ -79,6 +79,14 @@ in the Python reference's representation:
   (a byte) and a tag's raw bytes, as the hex of the value s7commplus `write_tags` sends
   (`writeForm`, `typedValue`, `Value.encode`), or a rejection when the datatype has no
   write form or the bytes do not fit it.
+- `tagvalue`: a software datatype (a byte) and a tag's raw bytes, as the value s7commplus's
+  `read_value` gives (`TagValues.decodeTagValue`, `Scalar.text`: `1` or `0` for a BOOL, a count
+  in the type's own unit, the bits of a REAL or LREAL, the text's bytes or code units in hex, the
+  fields of a DATE_AND_TIME joined by `:`), or a rejection where it gives the raw bytes back.
+- `tagvaluewrite`: a software datatype, the declared length of a STRING or WSTRING (UInt16) and
+  a tag's raw bytes, as the hex of the bytes `write_value` sends for the value they hold.
+- `tagvalueint`: a software datatype and a signed 17-byte number, as the hex of the bytes
+  `write_value` sends for that count.
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -805,6 +813,27 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       let some form := writeForm softdatatype | throw (.invalidField 0 "no write form")
       let value ← typedValue form (data.extract c.offset data.size)
       pure (toHex value.encode, 0)
+    | "tagvalue" => do
+      let (softdatatype, c) ← cursor.readUInt8
+      let some value := TagValues.decodeTagValue softdatatype (data.extract c.offset data.size).data.toList
+        | throw (.invalidField 0 "no value")
+      pure (value.text, 0)
+    | "tagvaluewrite" => do
+      let (softdatatype, c) ← cursor.readUInt8
+      let (declared, c) ← c.readUInt16BE
+      let some value := TagValues.decodeTagValue softdatatype (data.extract c.offset data.size).data.toList
+        | throw (.invalidField 0 "no value")
+      let some raw := TagValues.encodeTagValue softdatatype declared.toNat value
+        | throw (.invalidField 0 "not written")
+      pure (toHex (bytes raw.toArray), 0)
+    | "tagvalueint" => do
+      let (softdatatype, c) ← cursor.readUInt8
+      let some number := LeanS7.DateTime.decodeSigned 17 (data.extract c.offset data.size).data.toList
+        | throw (.invalidField 0 "not 17 bytes")
+      let write := TagValues.encodeTagValue softdatatype 0
+      let some raw := (if number < 0 then none else write (.nat number.toNat)) <|> write (.int number)
+        | throw (.invalidField 0 "not written")
+      pure (toHex (bytes raw.toArray), 0)
     | "incoming" => do
       let (expected, c) ← cursor.readUInt16BE
       let frame := data.extract c.offset data.size

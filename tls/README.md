@@ -128,7 +128,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@7e7812fe212c6a691f262daf8d4b602b07313a99" cryptography
+python -m pip install "s7commplus==0.11.0" cryptography
 python integration.py
 ```
 
@@ -143,12 +143,11 @@ captured from a CPU 1512C-1 PN FW V2.9, so `symbols`, `type-of`, `type-info`,
 against it too, some split over several requests with `--max-items`. The read and write replies end with the
 IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's decoding
 of them, one item or several, is checked here as well as on hardware. That layout needs
-the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent
+the emulator from s7commplus#284: up to 0.9.0 the V2 emulator sent
 the IntegrityId last, and the client refuses such a reply. The read replies' IntegrityId
 values are checked too, which needs the emulator from gijzelaerr/s7commplus-python#288
-(merged): before it, the emulator sent its own counter. The install line pins the merge
-commit of gijzelaerr/s7commplus-python#294 (with #293, merged, unreleased), as CI does; re-pin
-it to a release once out.
+(merged): before it, the emulator sent its own counter. The install line pins a release
+with all of them, as CI does.
 
 The emulator cannot legitimate over TLS: its ServerSessionVersion has no device string,
 it answers the protection-level read with the session challenge, and it accepts any

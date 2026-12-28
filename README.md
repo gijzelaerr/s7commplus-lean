@@ -106,7 +106,7 @@ a decoder oracle with the line protocol of `DecodeMain.lean`, and
 lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
 lake exe s7commplus-lean-tests
 lake exe s7commplus-lean-axioms
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@<commit pinned in .github/workflows/ci.yml>"
+python -m pip install "s7commplus==<release pinned in .github/workflows/ci.yml>"
 python integration/run.py
 python integration/fuzz.py
 ```

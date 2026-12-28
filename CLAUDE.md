@@ -17,6 +17,8 @@ owner's decisions.
 - `CliMain.lean`, `DecodeMain.lean`: the command-line client and the decoder oracle used by
   `integration/run.py` and `integration/fuzz.py`. The commands of both CLIs (this one and
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
+- `LeanS7CommPlus/TagValues.lean`: the values in a tag's bytes as s7commplus's `read_value` and
+  `write_value` read and write them; not used by the client.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.
 - Dependency: [s7-lean](https://github.com/gijzelaerr/s7-lean) for the byte cursor,
@@ -29,7 +31,7 @@ owner's decisions.
 lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
 lake exe s7commplus-lean-tests
 lake exe s7commplus-lean-axioms
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@<the commit .github/workflows/ci.yml pins>"
+python -m pip install "s7commplus==<the release .github/workflows/ci.yml pins>"
 python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```

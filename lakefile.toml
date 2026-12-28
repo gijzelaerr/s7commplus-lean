@@ -3,12 +3,12 @@ version = "0.3.0"
 defaultTargets = ["LeanS7CommPlus"]
 
 # s7-lean (Lake package lean-s7) provides the byte cursor, big-endian codecs, TPKT/COTP and the
-# reverse-read and ByteArray.extract lemmas. Pinned to the s7-lean 0.4.0 release;
+# reverse-read and ByteArray.extract lemmas. Pinned to the s7-lean 0.6.0 release;
 # lake-manifest.json records its commit.
 [[require]]
 name = "lean-s7"
 git = "https://github.com/gijzelaerr/s7-lean"
-rev = "v0.4.0"
+rev = "v0.6.0"
 
 [[lean_lib]]
 name = "LeanS7CommPlus"

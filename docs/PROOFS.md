@@ -507,6 +507,25 @@ controller behaviour, not a theorem. `integration/fuzz.py` (`tagwrite`) checks t
 values against s7commplus `encode_pvalue_typed()` and `encode_pvalue_array()` for every
 software datatype, refusals included.
 
+### Tag values
+
+Module: `LeanS7CommPlus.TagValues`.
+
+What s7commplus's `read_value()` makes of a tag's raw bytes and `write_value()` sends for a
+value (`s7commplus.values`), for each of its software datatypes: `decodeTagValue` and
+`encodeTagValue`. The Lean client works on raw bytes and does not call them.
+`TagValues.encode_decode`: a written value reads back as itself, whatever the type and the
+declared string length, so two values are never written alike
+(`TagValues.encode_injective`). `TagValues.decode_strict`: reading and writing back gives the
+same bytes, except for the types where that cannot hold: BOOL (any non-zero byte is true),
+S5TIME (several time bases), DATE_AND_TIME (its weekday is not read) and the strings (their
+unused capacity). `TagValues.decode_reencode`: a value read from the PLC can always be
+written back; a string if it fits the declared length. `TagValues.encode_accepted`: the
+bytes of every value fit the PValue form of the section above, so a value that is encoded is
+never refused before it is sent. The byte layouts and ranges are s7commplus's, from TIA
+Portal's documentation and controllers; that is not a theorem. `integration/fuzz.py`
+compares both directions with s7commplus for every type, near the limits of its range.
+
 ### The batch loops
 
 Module: `LeanS7CommPlus.MultiAssurance`.

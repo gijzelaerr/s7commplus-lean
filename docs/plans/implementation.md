@@ -818,8 +818,9 @@ The phases are done as far as the decisions allow. What is left, and what it wai
 S7-1500, PLCSIM and the S7-1200 functions not listed come from s7commplus's rules, not
 from Lean-side captures; a capture of each would confirm them.
 
-**s7-lean pin:** done. `lakefile.toml` pins s7-lean `v0.4.0` (released 2026-11-30).
-It moved from `v0.3.0` (2026-11-11) with the toolchain: s7-lean 0.4.0 is on Lean
+**s7-lean pin:** done. `lakefile.toml` pins s7-lean `v0.6.0`, whose value codecs
+`TagValues` uses; before that `v0.4.0` (released 2026-11-30), to which it moved
+from `v0.3.0` (2026-11-11) with the toolchain: s7-lean 0.4.0 is on Lean
 v4.37.0-rc1, the first Lean release whose Windows build has the libuv fix for
 s7-lean#58, and tls13-lean, which the TLS client is to use, is on the same toolchain.
 
