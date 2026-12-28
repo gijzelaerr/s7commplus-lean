@@ -154,13 +154,13 @@ def expect(condition: bool, message: str, result: subprocess.CompletedProcess[st
     print(f"ok: {message}")
 
 
-def hkdf_expand_label(secret: bytes, label: bytes, context: bytes, length: int) -> bytes:
-    """RFC 8446 section 7.1 HKDF-Expand-Label with SHA-256."""
+def hkdf_expand_label(secret: bytes, label: bytes, context: bytes, length: int, hash_name: str) -> bytes:
+    """RFC 8446 section 7.1 HKDF-Expand-Label."""
     full_label = b"tls13 " + label
     info = struct.pack(">H", length) + bytes([len(full_label)]) + full_label + bytes([len(context)]) + context
     output, block, counter = b"", b"", 1
     while len(output) < length:
-        block = hmac.new(secret, block + info + bytes([counter]), hashlib.sha256).digest()
+        block = hmac.new(secret, block + info + bytes([counter]), hash_name).digest()
         output += block
         counter += 1
     return output[:length]
@@ -168,10 +168,12 @@ def hkdf_expand_label(secret: bytes, label: bytes, context: bytes, length: int) 
 
 def oms_secret(exporter_master_secret: bytes) -> bytes:
     """RFC 8446 section 7.5 exporter for EXPERIMENTAL_OMS, 32 bytes, no context. The
-    client's suites both hash with SHA-256."""
-    empty = hashlib.sha256(b"").digest()
-    derived = hkdf_expand_label(exporter_master_secret, b"EXPERIMENTAL_OMS", empty, 32)
-    return hkdf_expand_label(derived, b"exporter", empty, 32)
+    exporter master secret is as long as the suite's hash: 32 bytes for SHA-256, 48 for
+    TLS_AES_256_GCM_SHA384's SHA-384, which the client also offers."""
+    hash_name = {32: "sha256", 48: "sha384"}[len(exporter_master_secret)]
+    empty = hashlib.new(hash_name, b"").digest()
+    derived = hkdf_expand_label(exporter_master_secret, b"EXPERIMENTAL_OMS", empty, len(empty), hash_name)
+    return hkdf_expand_label(derived, b"exporter", empty, 32, hash_name)
 
 
 class LegitimatingServer(S7CommPlusServer):  # type: ignore[misc]
