@@ -68,7 +68,9 @@ def initSslPayload : ByteArray := uint32BE 0
 def asciiWString (text : String) : Value :=
   .scalar (.wstring text.toUTF8)
 
-/-- The ServerSession object tree the Python client creates. -/
+/-- The ServerSession object tree the Python client creates. It asks for no
+    ServerSession.Role (299): TIA Portal asks for 1, and a CPU 1214C FW V4.7 was reported to
+    refuse a client with role 1 while TIA Portal is online (gijzelaerr/s7commplus-python#11). -/
 def createObjectItems : List Item :=
   [.objectStart ObjectId.getNewRidOnServer ObjectId.classServerSession 0 0 0,
    .attribute AttributeId.objectVariableTypeName (asciiWString "s7commplus"),
@@ -76,7 +78,6 @@ def createObjectItems : List Item :=
    .attribute 296 (asciiWString "s7commplus"),
    .attribute 297 (asciiWString ""),
    .attribute 298 (asciiWString "s7commplus"),
-   .attribute 299 (.scalar (.udint 1)),
    .attribute AttributeId.serverSessionClientRid (.scalar (.rid 0x80c3c901)),
    .attribute 301 (asciiWString ""),
    .objectStart ObjectId.getNewRidOnServer ObjectId.classSubscriptions 0 0 0,

@@ -862,7 +862,9 @@ def testSessionRequests : IO Unit := do
     | throw <| IO.userError "missing CreateObject fixture"
   -- The capture's client sent InitSSL first, so its CreateObject is sequence 1.
   let afterInitSsl : Session := { Session.initial with sequence := 1 }
-  check (toHex (← frameOf afterInitSsl .createObject) == createHex) "CreateObject frame"
+  -- It also asked for ServerSession.Role 1 (`a3822b000401`), which this client leaves out.
+  let withoutRole := (createHex.replace "a3822b000401" "").replace "720100b0" "720100aa"
+  check (toHex (← frameOf afterInitSsl .createObject) == withoutRole) "CreateObject frame"
   check (Session.initial.send .createObject).isSome "CreateObject without InitSSL"
   let created : Session := { phase := .created, sessionId := 1, sequence := 2 }
   check (toHex (← frameOf created (.setupSession (hexBytes "000401"))) ==
