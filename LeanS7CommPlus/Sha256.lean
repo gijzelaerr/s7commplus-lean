@@ -4,9 +4,9 @@ import LeanS7.Binary
 # SHA-256 and HMAC-SHA256
 
 A plain implementation of SHA-256 (FIPS 180-4) and HMAC (RFC 2104), for the V3
-integrity tags of SessionKey sessions. It is checked against Python's `hashlib` and
-`hmac` with known-answer vectors (`Tests.lean`). The HMAC construction and the message
-padding are proved to be RFC 2104's and FIPS 180-4's; the compression function is not.
+integrity tags of SessionKey sessions. `Fips180Assurance` proves that it computes the hash
+FIPS 180-4 defines, and the HMAC construction is proved below to be RFC 2104's. It is also
+checked against Python's `hashlib` and `hmac` with known-answer vectors (`Tests.lean`).
 It is not constant-time and is not meant for anything but this protocol model.
 
 `hashFrom` compresses padded data from any chaining state, with the message length
