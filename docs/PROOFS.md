@@ -906,13 +906,29 @@ their sizes, the blob is 180 bytes, starts with the 48 metadata bytes, carries t
 blinding bytes at 88 to 108 and the IV at 108 to 124, and the session key is
 `deriveSessionKey key2 challenge`. `buildRealPlcBlob_header` reads the magic
 `0xfee1dead`, the length field (equal to the blob's size) and both key ids back from
-the bytes, through `leNat_natLe`. The curve, PRESENT and the checksum arithmetic stay
-known-answer.
+the bytes, through `leNat_natLe`. The curve arithmetic stays known-answer.
 
 PRESENT's building blocks are proved (`LeanS7CommPlus.PresentAssurance`): the S-box and
 the P-layer are permutations (`Present.sbox_perm`, `Present.pLayerBit_perm`), the key
 schedule gives 32 round keys (`Present.roundKeys_length`), and the byte reversal around
 the block and the key register is an involution (`Present.byteReverse_byteReverse`).
+
+`Present80` writes the cipher as its paper does (CHES 2007), on bits, and
+`Present80.paper_vectors` checks that against the paper's four test vectors.
+`Present80.rounds_eq` proves that `Present.rounds` with `Present.roundKeys` computes it for
+every key and block, but for the three constants of `Present80.blobDeviation` in the key
+schedule; `Present80.pLayer_target` is the paper's bit permutation. That the controllers
+expect those three constants is evidence (known answers and accepted keys), not a theorem.
+
+### The GF(2¹²⁸) checksums
+
+Modules: `LeanS7CommPlus.Gf2`, `LeanS7CommPlus.Gf2Assurance`.
+
+`Gf2.product` multiplies polynomials over GF(2) (`Gf2.product_testBit` gives its
+coefficients), and `Gf2.IsRemainder.unique` says that a value has one remainder modulo a
+polynomial. `Checksum.multiply_eq` proves that the blob's checksum multiplication is the
+product modulo x¹²⁸ + x³² + x¹⁵ + x² + 1, and `Plcsim.Ghash.mul_eq` that PLCSIM's is the
+product modulo GCM's x¹²⁸ + x⁷ + x² + x + 1 in SP 800-38D's bit order.
 
 ### AES
 
@@ -969,8 +985,9 @@ encrypted challenge key), `Plcsim.plcsimBlob` the 216-byte blob and
 session key is derived from key1 (the controller families derive it from key2) and the
 blob is the metadata, a seed, the IV, a ciphertext and a tag; `Plcsim.metadata_size`,
 `Plcsim.legitimationHeader_size`, `Plcsim.plcsimLegitimation_spec`,
-`Plcsim.generator_onCurve`. The arithmetic is not proved equal to FIPS 186 or SP 800-38D,
-as decided for the rest of the cryptography: the fuzz kinds `gcm24`, `plcsimblob` and
+`Plcsim.generator_onCurve`. `Plcsim.Ghash.mul_eq` proves the field multiplication of GHASH.
+The P-256 arithmetic and the GCM mode around the proved AES are not proved equal to
+FIPS 186 and SP 800-38D: the fuzz kinds `gcm24`, `plcsimblob` and
 `plcsimlegit` check it against s7commplus byte for byte, and the unit tests hold known
 answers.
 
@@ -1039,10 +1056,11 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
 
 ## Not proved
 
-- The PRESENT-80 variant, the curve ladder and the GF(2¹²⁸) checksum are checked against
-  known-answer vectors from Python only; none of them is proved equal to its published
-  definition. SHA-1, SHA-256, HMAC and AES are (`Fips180.sha256_eq`, `Fips180.sha1_eq`,
-  `Hmac.sha256_eq`, `Fips197.aes128_eq`, `Fips197.aes256_eq`). None is constant-time.
+- The curve ladder and PLCSIM's P-256 are checked against known-answer vectors from Python
+  only; that they compute scalar multiples on their curves is not proved. SHA-1, SHA-256,
+  HMAC, AES, PRESENT-80 and the GF(2¹²⁸) checksums are proved equal to their definitions
+  (`Fips180.sha256_eq`, `Fips180.sha1_eq`, `Hmac.sha256_eq`, `Fips197.aes128_eq`,
+  `Fips197.aes256_eq`, `Present80.rounds_eq`, `Checksum.multiply_eq`). None is constant-time.
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup

@@ -21,7 +21,9 @@ The blob: a 48-byte header (magic, length, key ids and flags), the 60-byte seed
 key2 (40 bytes), and the encrypted checksum. `buildRealPlcBlob` is a pure function of
 the five random draws; the client draws them with `IO.getRandomBytes`. Constants are
 generated from the s7commplus modules. Everything is checked against s7commplus with
-known-answer vectors (`Tests.lean`); nothing here is proved equal to HarpoS7.
+known-answer vectors (`Tests.lean`); nothing here is proved equal to HarpoS7. That
+`Present` is the published cipher but for its three deviations is proved in
+`Present80Assurance`, and that `Checksum` multiplies polynomials in `Gf2Assurance`.
 -/
 
 namespace LeanS7CommPlus
