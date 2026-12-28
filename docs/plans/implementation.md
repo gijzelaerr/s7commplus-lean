@@ -767,11 +767,11 @@ write and browse over this engine on hardware are still to be run.
 
 **2026-12-21: tls13-lean from upstream.** The Lake build, the client HelloRetryRequest and
 the OpenSSL client interop that `gijzelaerr/tls13-lean` carried are now on
-`pb64-lean/tls13-lean`'s `main` (095c691), so `tls/lakefile.lean` requires that repository
+`pb64-lean/tls13-lean`'s `main` (095c691; pinned at a477594, which builds on newer Lean toolchains), so `tls/lakefile.lean` requires that repository
 instead of the fork. The client state names its negotiated suite `suite : CipherSuite`
 (formerly `aead : Record.Aead`), and the default offer adds `TLS_AES_256_GCM_SHA384`;
 `Engine` follows both. Upstream pins Lean v4.35.0; Lake builds it with this repository's
-toolchain.
+toolchain (from a477594, where its native build no longer requires v4.35.0).
 
 ## Legitimation over TLS
 
