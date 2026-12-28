@@ -8,7 +8,9 @@ instead of drawing it, so that the session key they derive from key2 and the emu
 challenge is the one the emulator holds. Each builds a real blob from the other random
 draws and legitimates with a password, but the emulator cannot decrypt a blob, checks
 only its key ids and flags, and accepts any legitimation answer; the blob and the
-answer are checked by the known-answer tests.
+answer are checked by the known-answer tests. Its protection level drops after any
+answer (`sessionkey_emulator.ProtectedSessionKeyServer`); `run_legitimation_checks` runs
+the client against variants with no level, no drop and full access.
 
 usage: run.py
 """
@@ -378,9 +380,9 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, which ends
-            # its challenge-read reply with the IntegrityId (here 3: one plus the sequence
-            # number 2) and four zero bytes. The emulator sends the same id with no fill
-            # after it, so the session setup's challenge read is refused for its layout.
+            # its protection-level reply with the IntegrityId (here 3: read id 1 plus the
+            # sequence number 2) and four zero bytes. The emulator sends the same id with no
+            # fill after it, so the first keyed read is refused for its layout.
             controller = subprocess.run(
                 [str(CLI), "--test-key2", KEY2.hex(), "--password", PASSWORD, "127.0.0.1", str(port),
                  "read", "1", "0", "4"],
@@ -504,6 +506,45 @@ def run_family00_checks() -> None:
         emulator.wait(timeout=30)
 
 
+def run_legitimation_checks() -> None:
+    """The protection level around a SessionKey legitimation: it drops, does not drop, is not
+    reported, or already grants full access; and a CPU without a public-key id, where the
+    password must go only to the session of the accepted key."""
+    cases = [
+        ([], 0, "legitimated, protection level 3 -> 1"),
+        (["--family00"], 0, "legitimated, protection level 3 -> 1"),
+        (["--blob-key-signs"], 0, "legitimated, protection level 3 -> 1"),
+        (["--no-drop"], 1, "protection level 3 before it, 3 after"),
+        (["--blob-key-signs", "--no-drop"], 1, "protection level 3 before it, 3 after"),
+        (["--level", "none"], 1, "does not report a protection level"),
+        (["--level", "1"], 0, "not legitimated: the PLC grants full access (protection level 1)"),
+    ]
+    for options, code, message in cases:
+        print(f"emulator sessionkey {' '.join(options)}")
+        emulator = subprocess.Popen(
+            [sys.executable, str(ROOT / "integration" / "emulator.py"), "--sessionkey", *options],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert emulator.stdout is not None
+            port = int(emulator.stdout.readline())
+            flags = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD]
+            for args, expected in ((("write", "1", "0", "aabb"), ""), (("read", "1", "0", "4"), "aabb0203")):
+                result = subprocess.run(
+                    [str(CLI), *flags, "127.0.0.1", str(port), *args], capture_output=True, text=True, timeout=60, check=False
+                )
+                expect(
+                    result.returncode == code and message in result.stderr and (code != 0 or expected in result.stdout),
+                    f"legitimation {' '.join(options)}: {args[0]}: exit {result.returncode}, {result.stdout!r} {result.stderr.strip()!r}",
+                )
+        finally:
+            if emulator.stdin is not None:
+                emulator.stdin.close()
+            emulator.wait(timeout=30)
+
+
 def run_plcsim_checks(max_response_pdu: int | None) -> None:
     """A SessionKey session with a PLCSIM key (family 03): 216-byte blob, no activation,
     the S7-1500's elements 315-318 in the echo, a 284-byte legitimation and no renewal.
@@ -598,6 +639,7 @@ def main() -> None:
     run_checks(8)
     patch_python_authenticator()
     run_checks(8, sessionkey=True)
+    run_legitimation_checks()
     run_family00_checks()
     run_blob_key_checks()
     run_plcsim_checks(None)
