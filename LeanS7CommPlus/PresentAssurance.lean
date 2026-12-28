@@ -5,8 +5,8 @@ import LeanS7CommPlus.Blob
 
 The pieces that make the SessionKey blob's PRESENT a block cipher: the S-box and the
 P-layer are permutations, the key schedule gives 31 round keys plus the whitening key,
-and the byte reversal around the block and the key register undoes itself. The round
-function's values stay a known-answer boundary (`Tests.lean`).
+and the byte reversal around the block and the key register undoes itself. That
+it is the published cipher but for three constants is `Present80Assurance`.
 -/
 namespace LeanS7CommPlus
 open LeanS7
@@ -53,6 +53,19 @@ theorem Present.byteReverse_byteReverse (n v : Nat) (h : v < 256 ^ n) :
   rw [hl] at hd
   rw [hd, List.reverse_reverse, readLe_digits, Nat.mod_eq_of_lt h]
 
+theorem Present.byteReverse_lt (n v : Nat) : Present.byteReverse n v < 256 ^ n := by
+  rw [Present.byteReverse_eq]
+  have bound : ∀ l : List UInt8, readLe l < 256 ^ l.length := by
+    intro l
+    induction l with
+    | nil => simp [readLe]
+    | cons b t ih =>
+      have hr : readLe (b :: t) = readLe t * 256 + b.toNat := rfl
+      have hb := b.toNat_lt
+      rw [hr, List.length_cons, Nat.pow_succ]; omega
+  have hl : (digits n v).reverse.length = n := by simp [digits]
+  have := bound (digits n v).reverse
+  rwa [hl] at this
 
 /-- The S-box is a permutation of the 16 nibbles. -/
 theorem Present.sbox_perm : (∀ x < 16, Present.sbox[x]! < 16) ∧

@@ -44,6 +44,8 @@ import LeanS7CommPlus.Fips197Assurance
 import LeanS7CommPlus.Blob
 import LeanS7CommPlus.BlobAssurance
 import LeanS7CommPlus.PresentAssurance
+import LeanS7CommPlus.Present80Assurance
+import LeanS7CommPlus.Gf2Assurance
 import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.TlsLegitimation
 import LeanS7CommPlus.KeyedSession

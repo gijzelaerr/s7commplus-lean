@@ -22,7 +22,7 @@ bonk-dev/HarpoS7, MIT):
 The random draws (key1, key2, the IVs and the ephemeral scalar) are parameters, so the
 oracle kinds `gcm24`, `plcsimblob` and `plcsimlegit` compare these byte for byte with
 s7commplus. Proved here: the sizes of every piece and where each field lies; that the
-base point is on the curve; GHASH's field multiplication commutes on the bits it reads.
+base point is on the curve. `Gf2Assurance` proves GHASH's field multiplication.
 Nothing about the secrecy of the scheme is claimed.
 -/
 
