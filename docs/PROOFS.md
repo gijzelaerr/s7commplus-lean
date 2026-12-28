@@ -906,7 +906,7 @@ their sizes, the blob is 180 bytes, starts with the 48 metadata bytes, carries t
 blinding bytes at 88 to 108 and the IV at 108 to 124, and the session key is
 `deriveSessionKey key2 challenge`. `buildRealPlcBlob_header` reads the magic
 `0xfee1dead`, the length field (equal to the blob's size) and both key ids back from
-the bytes, through `leNat_natLe`. The curve arithmetic stays known-answer.
+the bytes, through `leNat_natLe`. The primitives are proved below.
 
 PRESENT's building blocks are proved (`LeanS7CommPlus.PresentAssurance`): the S-box and
 the P-layer are permutations (`Present.sbox_perm`, `Present.pLayerBit_perm`), the key
@@ -919,6 +919,26 @@ the block and the key register is an involution (`Present.byteReverse_byteRevers
 every key and block, but for the three constants of `Present80.blobDeviation` in the key
 schedule; `Present80.pLayer_target` is the paper's bit permutation. That the controllers
 expect those three constants is evidence (known answers and accepted keys), not a theorem.
+
+### The elliptic curves
+
+Modules: `LeanS7CommPlus.PrimeField`, `LeanS7CommPlus.CurveModuli`, `LeanS7CommPlus.CurveGroup`,
+`LeanS7CommPlus.CurveAssurance`, `LeanS7CommPlus.P256Assurance`.
+
+`PrimeField.Certificate.prime` and `PrimeField.Certificate.fermat` turn a primitive root into
+primality and Fermat's little theorem; `CurveModuli` has the certificates of 2¹⁶⁰ − 47 and of
+the P-256 prime, so the residues are fields and `z ^ (p - 2)` is an inverse.
+`CurveGroup` defines the textbook chord and tangent addition on `y² = x³ + ax + b` and proves
+it associative for every pair, doubling and the point at infinity included
+(`CurveGroup.Curve.add_assoc`); `CurveGroup.Curve.multiple` is repeated addition.
+
+`Curve.xMultiply_eq`: for every scalar and every point of the blob's curve, the x-only
+Montgomery ladder gives the x-coordinate of the scalar multiple (0 for the point at
+infinity). `Curve.xMultiply_shared` is the Diffie-Hellman exchange: from the controller's
+public x-coordinate the ladder reaches the point that the controller computes from the
+ephemeral one. `Plcsim.P256.point_mul`: for every 256-bit scalar and point of P-256,
+`P256.mul` is the scalar multiple, and `Plcsim.P256.point_add` says that its addition is the
+textbook one. An x-coordinate that belongs to no point of the curve is outside these theorems.
 
 ### The GF(2¹²⁸) checksums
 
@@ -985,9 +1005,9 @@ encrypted challenge key), `Plcsim.plcsimBlob` the 216-byte blob and
 session key is derived from key1 (the controller families derive it from key2) and the
 blob is the metadata, a seed, the IV, a ciphertext and a tag; `Plcsim.metadata_size`,
 `Plcsim.legitimationHeader_size`, `Plcsim.plcsimLegitimation_spec`,
-`Plcsim.generator_onCurve`. `Plcsim.Ghash.mul_eq` proves the field multiplication of GHASH.
-The P-256 arithmetic and the GCM mode around the proved AES are not proved equal to
-FIPS 186 and SP 800-38D: the fuzz kinds `gcm24`, `plcsimblob` and
+`Plcsim.generator_onCurve`. `Plcsim.Ghash.mul_eq` proves the field multiplication of GHASH
+and `Plcsim.P256.point_mul` the scalar multiplication. The GCM mode around them and the proved
+AES differs from SP 800-38D in its counter and is not proved against it: the fuzz kinds `gcm24`, `plcsimblob` and
 `plcsimlegit` check it against s7commplus byte for byte, and the unit tests hold known
 answers.
 
@@ -1056,11 +1076,12 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
 
 ## Not proved
 
-- The curve ladder and PLCSIM's P-256 are checked against known-answer vectors from Python
-  only; that they compute scalar multiples on their curves is not proved. SHA-1, SHA-256,
-  HMAC, AES, PRESENT-80 and the GF(2¹²⁸) checksums are proved equal to their definitions
+- The cryptographic primitives are proved equal to their definitions
   (`Fips180.sha256_eq`, `Fips180.sha1_eq`, `Hmac.sha256_eq`, `Fips197.aes128_eq`,
-  `Fips197.aes256_eq`, `Present80.rounds_eq`, `Checksum.multiply_eq`). None is constant-time.
+  `Fips197.aes256_eq`, `Present80.rounds_eq`, `Checksum.multiply_eq`, `Curve.xMultiply_eq`,
+  `Plcsim.P256.point_mul`). That the controllers put them together as the blob code does is
+  evidence: known answers from Python and accepted keys. Nothing is claimed about secrecy,
+  and none is constant-time.
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup

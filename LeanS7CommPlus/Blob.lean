@@ -1,5 +1,6 @@
 import LeanS7CommPlus.Aes
 import LeanS7CommPlus.KeyDerivation
+import LeanS7CommPlus.PrimeField
 
 /-!
 # The SessionKey blob for real controllers (families 00 and 01)
@@ -23,7 +24,8 @@ the five random draws; the client draws them with `IO.getRandomBytes`. Constants
 generated from the s7commplus modules. Everything is checked against s7commplus with
 known-answer vectors (`Tests.lean`); nothing here is proved equal to HarpoS7. That
 `Present` is the published cipher but for its three deviations is proved in
-`Present80Assurance`, and that `Checksum` multiplies polynomials in `Gf2Assurance`.
+`Present80Assurance`, that `Checksum` multiplies polynomials in `Gf2Assurance`, and that
+`Curve.xMultiply` gives multiples of a point in `CurveAssurance`.
 -/
 
 namespace LeanS7CommPlus
@@ -109,16 +111,6 @@ def add (x1 z1 x2 z2 difference : Int) : Int × Int :=
   (2 * (x1 * z2 + x2 * z1) * (x1 * x2 - z1 * z2) + 4 * b * (z1 * z2) ^ 2 - difference * cross * cross,
     cross * cross)
 
-def powMod (base exponent modulus : Nat) : Nat := Id.run do
-  let mut result := 1
-  let mut base := base % modulus
-  let mut exponent := exponent
-  while exponent > 0 do
-    if exponent % 2 = 1 then result := result * base % modulus
-    base := base * base % modulus
-    exponent := exponent / 2
-  return result
-
 /-- Affine x(scalar · Q) for the point with x-coordinate `x`, or 0 for infinity. -/
 def xMultiply (scalar x : Nat) : Nat := Id.run do
   let x : Int := ((x % p : Nat) : Int)
@@ -138,7 +130,7 @@ def xMultiply (scalar x : Nat) : Nat := Id.run do
     high := (modP high.1, modP high.2)
   let xOut := low.1.toNat
   let zOut := low.2.toNat
-  return if zOut = 0 then 0 else xOut * powMod zOut (p - 2) p % p
+  return if zOut = 0 then 0 else xOut * PrimeField.power p 160 zOut (p - 2) % p
 
 def ladderScalar (prng2 : ByteArray) : Nat := leNat (prng2.extract 0 20) ^^^ scalarMask
 
