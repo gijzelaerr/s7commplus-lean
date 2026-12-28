@@ -60,9 +60,10 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | Legitimation | `Legitimation`, `TlsLegitimation` | `legitimationRefused_iff`, `legitimationOutcome_ok_iff`, `legitimate_omsSecret_after_response` |
 
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
-SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
-the
-sockets, the random source and TLS itself (tls13-lean) are trusted. The IO code of the clients
+SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time; the
+sockets and the random source are trusted. Over TLS, that data comes from the PLC whose
+certificate is pinned is proved on tls13-lean's proofs, if the cryptography holds
+([tls/](tls/README.md#what-is-proved)). The IO code of the clients
 is proved on a trace of the wire: the request path (`ClientIO.exchange_ok`), the plain,
 SessionKey and TLS session setup (`ClientIO.openPlain_ok`, `SessionKeyIO.openSessionKey_ok`,
 `TlsSessionIO.openTls_ok`), every operation (`OperationsIO.readBlob_ok`, `MultiIO.readTags_ok`,

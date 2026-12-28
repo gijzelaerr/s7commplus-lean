@@ -142,13 +142,6 @@ def TlsClient.authenticate (client : TlsClient) (password : String) (user : Stri
   | .ok (some mode), some before, some after => pure (client, some { mode, before, after })
   | _, _, _ => pure (client, none)
 
-/-- How the PLC's certificate is accepted. -/
-inductive CertificateCheck where
-  /-- Its SHA-256 fingerprint must equal this one. -/
-  | pin (fingerprint : ByteArray)
-  /-- Any certificate: for tests only, and the CLI says so. -/
-  | insecure
-
 /-- Connect, run InitSSL and the TLS handshake, check the certificate, and open the
     session: CreateObject, SetupSession, and the protection-level read s7commplus sends.
     With a password, legitimate (`TlsClient.authenticate`) and close the connection if
@@ -160,15 +153,12 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
   let connection ← connectTransport host port timeoutMs
   let plain : Client := { connection, session := Session.initial, timeoutMs }
   let (plain, _) ← plain.step .initSsl
-  let engine ← Engine.new ""
+  let engine ← Engine.new "" check
   runHandshake connection engine timeoutMs
-  let certificate ← engine.peerCertificate
-  match check with
-  | .pin fingerprint =>
-    if certificate.isEmpty || Sha256.hash certificate != fingerprint then
-      Transport.disconnect connection timeoutMs
-      throw <| IO.userError "the PLC's certificate does not match the pinned fingerprint"
-  | .insecure => pure ()
+  -- The engine passes no application data for a certificate it does not accept; stop here.
+  unless ← engine.accepted do
+    Transport.disconnect connection timeoutMs
+    throw <| IO.userError "the PLC's certificate does not match the pinned fingerprint"
   -- s7commplus derives the secret right after the handshake and goes on without it.
   let omsSecret ← try
       pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))

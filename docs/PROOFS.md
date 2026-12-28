@@ -1013,8 +1013,10 @@ the request and, for a read, carries the expected IntegrityId (`TlsSessionIO.pla
 `TlsSessionIO.stepReply_ok`). Opening the session sends exactly CreateObject, SetupSession
 with the ServerSessionVersion of an accepted CreateObject reply, and the protection-level
 read with the first IntegrityId (`TlsSessionIO.openTls_ok`). The legitimation over TLS
-sends its requests through the same step (`legitimate`, above). The TLS records, the
-handshake and the certificate pin are tls13-lean's and are trusted here.
+sends its requests through the same step (`legitimate`, above). The TLS records and
+the handshake are tls13-lean's. The TLS package proves, on tls13-lean's authentication
+proofs and under their cryptographic assumptions, that what its engine hands out was sent
+by the holder of the pinned certificate's key ([tls/README.md](../tls/README.md#what-is-proved)).
 
 ## Fixtures
 
@@ -1037,6 +1039,7 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   (`SubscriptionIO.trySubscribe_ok`, `SubscriptionIO.receiveNotification_sends`,
   `SubscriptionIO.setOperatingState_ok`), and what the CLI's commands can change
   (`CliAssurance.runCommand_withoutControl`), and the session inside TLS
-  (`TlsSessionIO.openTls_ok`). The TLS records, handshake and certificate check of
-  tls13-lean are trusted. The sockets and the
+  (`TlsSessionIO.openTls_ok`). The TLS engine has its own proofs in the
+  TLS package, conditional on the cryptography; the IO code between it and the session is
+  not covered. The sockets and the
   random source are trusted.

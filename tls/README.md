@@ -13,7 +13,12 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
 
 - `LeanS7CommPlusTls/Engine.lean`: the engine over tls13-lean's client. The PLC carries
   TLS records in COTP data units after InitSSL, so the engine does not own the socket:
-  it is fed the records the PLC sent and drained of the records to send.
+  it is fed the records the PLC sent and drained of the records to send. The engine holds
+  the certificate check: until the handshake is done and the certificate accepted, it
+  neither encrypts nor hands out application data, and after a rejected record it takes
+  nothing more.
+- `LeanS7CommPlusTls/EngineAssurance.lean` (with `ClientFacts.lean`): the proofs about the
+  engine, below.
 - `LeanS7CommPlusTls/Client.lean`: InitSSL, the handshake, then CreateObject, SetupSession
   and V2 requests with IntegrityIds through the library's `openTlsSessionW`,
   `tlsPlainStepW` and `tlsStepReplyW` (proved on a trace in `TlsSessionIO`), and
@@ -36,6 +41,30 @@ lake build
 
 `lake-manifest.json` pins the tls13-lean commit; `lake update tls13-lean` moves it to
 tls13-lean's current `main`.
+
+## What is proved
+
+`received_from_pinned` joins this client to tls13-lean's authentication proofs. For every
+sequence of engine operations, whatever bytes arrive: what the engine hands out is a prefix,
+in order, of the application records the TLS client opened, and each was opened after a full
+handshake whose CertificateVerify signature was checked with the key of one certificate,
+the same for the whole session, whose SHA-256 is the pinned fingerprint. tls13-lean's
+`client_origin` then says the record was sealed by the holder of that key in that session.
+`write_needs_accepted` and `read_needs_accepted` say nothing is encrypted or handed out
+before the certificate is accepted, so a password goes to no other peer, and
+`failed_refuses` that a failed session stays closed.
+
+This is conditional. It assumes that the C primitives compute their models, that signatures
+are not forged and the PLC's key is not stolen, that transcript hashes do not collide, that
+the key exchange, HKDF and AEAD keep their integrity (`ClientSecurity` lists these; see
+tls13-lean's [AUTHENTICATION.md](https://github.com/pb64-lean/tls13-lean/blob/main/AUTHENTICATION.md)),
+and that no other certificate has the pinned SHA-256. It is about where data comes from, not
+about secrecy, and says nothing with `--insecure`. The socket, the random source, the COTP
+units around the records and the IO code that calls the engine are not covered. The build
+fails if the two main theorems use an axiom beyond Lean's three standard ones.
+
+The proofs name some of tls13-lean's private definitions, so moving its pin may need
+changes in `ClientFacts.lean`.
 
 ## Use
 
