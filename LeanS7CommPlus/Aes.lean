@@ -7,8 +7,9 @@ import LeanS7CommPlus.SessionKey
 AES-128 encryption of one block (FIPS-197), for the ECB blocks of the SessionKey blob
 and the GCM-style legitimation answer, and AES-256 in CBC mode with PKCS#7 padding, for
 the legitimation over TLS (`LeanS7CommPlus.TlsLegitimation`). The client never decrypts;
-`LeanS7CommPlus.AesInverse` has the inverse cipher and the proof that it undoes these.
-Checked against the FIPS-197 appendix C.1 and C.3 vectors, the SP 800-38A F.2.5 CBC
+`LeanS7CommPlus.AesInverse` has the inverse cipher and the proof that it undoes these, and
+`LeanS7CommPlus.Fips197Assurance` the proof that these are the ciphers FIPS-197 defines.
+Also checked against the FIPS-197 appendix C.1 and C.3 vectors, the SP 800-38A F.2.5 CBC
 vector and Python's `cryptography` (`Tests.lean`). Not constant-time; this is a protocol
 model, not a cryptographic library.
 -/
@@ -45,23 +46,28 @@ def sub (byte : UInt8) : UInt8 := sboxTable.getD byte.toNat 0
 def xtime (byte : UInt8) : UInt8 :=
   if byte &&& 0x80 = 0 then byte <<< 1 else (byte <<< 1) ^^^ 0x1b
 
+/-- One step of the key expansion for a key of `nk` words: append word `i` to the words `w`
+    before it. `rcon` is the round constant of the next word that takes one. -/
+def expandStep (nk : Nat) (state : ByteArray × UInt8) (i : Nat) : ByteArray × UInt8 :=
+  let (w, rcon) := state
+  let last (k : Nat) := w.get! (4 * (i - 1) + k)
+  let before (k : Nat) := w.get! (4 * (i - nk) + k)
+  if i % nk = 0 then
+    (w ++ ByteArray.mk #[before 0 ^^^ (sub (last 1) ^^^ rcon), before 1 ^^^ sub (last 2), before 2 ^^^ sub (last 3),
+      before 3 ^^^ sub (last 0)], xtime rcon)
+  else if 6 < nk ∧ i % nk = 4 then
+    (w ++ ByteArray.mk #[before 0 ^^^ sub (last 0), before 1 ^^^ sub (last 1), before 2 ^^^ sub (last 2),
+      before 3 ^^^ sub (last 3)], rcon)
+  else
+    (w ++ ByteArray.mk #[before 0 ^^^ last 0, before 1 ^^^ last 1, before 2 ^^^ last 2, before 3 ^^^ last 3], rcon)
+
+/-- The key expansion of FIPS-197 section 5.2: the first `nk` words are the key, `count` more
+    follow. -/
+def expandWords (nk count : Nat) (key : ByteArray) : ByteArray :=
+  ((List.range' nk count).foldl (expandStep nk) (key.extract 0 (4 * nk), 1)).1
+
 /-- The 176 bytes of the 11 round keys of a 16-byte key. -/
-def expandKey (key : ByteArray) : ByteArray := Id.run do
-  let mut w := key.extract 0 16
-  let mut rcon : UInt8 := 1
-  for i in [4:44] do
-    let t0 := w.get! (4 * (i - 1))
-    let t1 := w.get! (4 * (i - 1) + 1)
-    let t2 := w.get! (4 * (i - 1) + 2)
-    let t3 := w.get! (4 * (i - 1) + 3)
-    let (t0, t1, t2, t3) :=
-      if i % 4 = 0 then (sub t1 ^^^ rcon, sub t2, sub t3, sub t0) else (t0, t1, t2, t3)
-    if i % 4 = 0 then rcon := xtime rcon
-    w := w.push (w.get! (4 * (i - 4)) ^^^ t0)
-    w := w.push (w.get! (4 * (i - 4) + 1) ^^^ t1)
-    w := w.push (w.get! (4 * (i - 4) + 2) ^^^ t2)
-    w := w.push (w.get! (4 * (i - 4) + 3) ^^^ t3)
-  return w
+def expandKey (key : ByteArray) : ByteArray := expandWords 4 40 key
 
 def addRoundKey (state : Array UInt8) (keys : ByteArray) (round : Nat) : Array UInt8 :=
   (List.range 16).toArray.map fun i => state[i]! ^^^ keys.get! (16 * round + i)
@@ -91,27 +97,8 @@ def encryptRounds (keys : ByteArray) (rounds : Nat) (block : ByteArray) : ByteAr
 /-- Encrypt one 16-byte block under a 16-byte key. -/
 def encryptBlock (key block : ByteArray) : ByteArray := encryptRounds (expandKey key) 10 block
 
-/-- The 240 bytes of the 15 round keys of a 32-byte key (FIPS-197 section 5.2, Nk = 8):
-    SubWord after RotWord and the round constant every eighth word, SubWord alone
-    four words later. -/
-def expandKey256 (key : ByteArray) : ByteArray := Id.run do
-  let mut w := key.extract 0 32
-  let mut rcon : UInt8 := 1
-  for i in [8:60] do
-    let t0 := w.get! (4 * (i - 1))
-    let t1 := w.get! (4 * (i - 1) + 1)
-    let t2 := w.get! (4 * (i - 1) + 2)
-    let t3 := w.get! (4 * (i - 1) + 3)
-    let (t0, t1, t2, t3) :=
-      if i % 8 = 0 then (sub t1 ^^^ rcon, sub t2, sub t3, sub t0)
-      else if i % 8 = 4 then (sub t0, sub t1, sub t2, sub t3)
-      else (t0, t1, t2, t3)
-    if i % 8 = 0 then rcon := xtime rcon
-    w := w.push (w.get! (4 * (i - 8)) ^^^ t0)
-    w := w.push (w.get! (4 * (i - 8) + 1) ^^^ t1)
-    w := w.push (w.get! (4 * (i - 8) + 2) ^^^ t2)
-    w := w.push (w.get! (4 * (i - 8) + 3) ^^^ t3)
-  return w
+/-- The 240 bytes of the 15 round keys of a 32-byte key (FIPS-197 section 5.2, Nk = 8). -/
+def expandKey256 (key : ByteArray) : ByteArray := expandWords 8 52 key
 
 /-- Encrypt one 16-byte block under a 32-byte key. -/
 def encryptBlock256 (key block : ByteArray) : ByteArray := encryptRounds (expandKey256 key) 14 block
