@@ -19,11 +19,14 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
   nothing more.
 - `LeanS7CommPlusTls/EngineAssurance.lean` (with `ClientFacts.lean`): the proofs about the
   engine, below.
-- `LeanS7CommPlusTls/Client.lean`: InitSSL, the handshake, then CreateObject, SetupSession
-  and V2 requests with IntegrityIds through the library's `openTlsSessionW`,
-  `tlsPlainStepW` and `tlsStepReplyW` (proved on a trace in `TlsSessionIO`), and
-  the password legitimation (`TlsClient.authenticate`, over the library's
-  `LeanS7CommPlus.legitimate`).
+- `LeanS7CommPlusTls/TlsWire.lean`: the code between the engine and the session: the
+  handshake, one request and its reply, the password legitimation over the library's
+  `LeanS7CommPlus.legitimate`, and opening a session with the library's
+  `openTlsSessionW`. It runs over any way to send and receive COTP data units.
+- `LeanS7CommPlusTls/TlsWireAssurance.lean`: the proofs about that code, below.
+- `LeanS7CommPlusTls/Client.lean`: that code on a socket, after InitSSL, and the client's
+  operations: V2 requests with IntegrityIds through the library's `tlsStepReplyW` (proved
+  on a trace in `TlsSessionIO`).
 - `TlsCliMain.lean`: `s7commplus-lean-tls-cli`.
 - `integration.py`: the CLI against the Python s7commplus emulator with TLS.
 
@@ -54,14 +57,26 @@ the same for the whole session, whose SHA-256 is the pinned fingerprint. tls13-l
 before the certificate is accepted, so a password goes to no other peer, and
 `failed_refuses` that a failed session stays closed.
 
+`open_from_pinned`, `step_from_pinned` and `legitimate_from_pinned` carry this to what the
+client uses. The code of `TlsWire`, which the client runs on its socket, is run on a trace,
+for every sequence of data units that can arrive. Opening the session, any later request
+with an IntegrityId, and a legitimation succeed only with whole messages read from the
+engine, so from the holder of the pinned certificate's key, and they return what the
+session makes of those messages in the library's own proofs (`TlsSessionIO.openTls_ok`,
+`TlsSessionIO.stepReply_ok`). While the certificate is not accepted, a request or a
+legitimation sends nothing (`step_refused`, `legitimate_refused`, `open_refused`), so
+nothing made of the password leaves the client. A request sends the engine's records once,
+in order, whatever comes back (`roundTrip_sent`, `units_join`).
+
 This is conditional. It assumes that the C primitives compute their models, that signatures
 are not forged and the PLC's key is not stolen, that transcript hashes do not collide, that
 the key exchange, HKDF and AEAD keep their integrity (`ClientSecurity` lists these; see
 tls13-lean's [AUTHENTICATION.md](https://github.com/pb64-lean/tls13-lean/blob/main/AUTHENTICATION.md)),
 and that no other certificate has the pinned SHA-256. It is about where data comes from, not
-about secrecy, and says nothing with `--insecure`. The socket, the random source, the COTP
-units around the records and the IO code that calls the engine are not covered. The build
-fails if the two main theorems use an axiom beyond Lean's three standard ones.
+about secrecy, and says nothing with `--insecure`. The socket, the random source and the COTP
+units around the records are trusted, and InitSSL goes in the clear before the handshake,
+so nothing authenticates its reply. The build fails if the main theorems use an axiom
+beyond Lean's three standard ones.
 
 The proofs name some of tls13-lean's private definitions, so moving its pin may need
 changes in `ClientFacts.lean`.
