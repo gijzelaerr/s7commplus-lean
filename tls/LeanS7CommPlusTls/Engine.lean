@@ -9,8 +9,8 @@ The TLS 1.3 client of [tls13-lean](https://github.com/pb64-lean/tls13-lean), a s
 state machine in Lean over HACL* primitives. S7CommPlus carries TLS records as the payload
 of COTP data units after InitSSL, so the engine must not own the socket: the caller feeds
 it the records the PLC sent and drains the records to send. `EngineState` is the pure
-engine, and `Engine` keeps one in a reference; every operation of `Engine` is one pure
-operation of `EngineState`.
+engine, and `Engine` keeps one in a reference; `TlsWire` runs its operations next to the
+socket.
 
 The engine itself checks the PLC's certificate: until the handshake is done and the
 certificate is accepted (`EngineState.accepted`), it neither encrypts nor hands out
@@ -111,18 +111,27 @@ def EngineState.read (current : EngineState) : Except String ByteArray × Engine
   if current.accepted then (.ok current.incoming, { current with incoming := .empty })
   else (.error engineNotAccepted, current)
 
+/-- A TLS 1.3 cipher suite, as OpenSSL names it. -/
+def suiteName : _root_.Tls.CipherSuite → String
+  | .aes128GcmSha256 => "TLS_AES_128_GCM_SHA256"
+  | .aes256GcmSha384 => "TLS_AES_256_GCM_SHA384"
+  | .chacha20Poly1305Sha256 => "TLS_CHACHA20_POLY1305_SHA256"
+
+/-- The negotiated version and cipher suite. -/
+def EngineState.description (current : EngineState) : String :=
+  s!"TLSv1.3 {suiteName current.client.suite}"
+
+/-- `length` bytes of the RFC 8446 exporter for `label`, with no context; `none` when the
+    client cannot export them. -/
+def EngineState.exportKeyingMaterial? (current : EngineState) (label : String) (length : UInt32) :
+    Option ByteArray :=
+  (_root_.Tls.Client.exportKeyingMaterial current.client label length.toNat).toOption
+
 /-- A TLS 1.3 client. It checks the server's CertificateVerify signature against the
     leaf certificate but verifies no certificate chain: `CertificateCheck` pins the
     certificate. -/
 structure Engine where
   private state : IO.Ref EngineState
-
-private def fail (message : String) : IO α :=
-  throw <| IO.userError s!"TLS: {message}"
-
-private def orFail : Except String α → IO α
-  | .ok value => pure value
-  | .error message => fail message
 
 /-- A random P-256 scalar that `HaclStar.P256.publicKey` accepts. -/
 private partial def randomP256Scalar : IO ByteArray := do
@@ -145,53 +154,12 @@ def engineConfig (serverName : String) (clientRandom x25519Private p256Private :
 def Engine.new (serverName : String) (check : CertificateCheck) : IO Engine := do
   let config := engineConfig serverName (← IO.getRandomBytes 32) (← IO.getRandomBytes 32)
     (← randomP256Scalar)
-  pure { state := ← IO.mkRef (← orFail (EngineState.start config check)) }
+  match EngineState.start config check with
+  | .ok state => pure { state := ← IO.mkRef state }
+  | .error message => throw <| IO.userError s!"TLS: {message}"
 
-/-- Whether the handshake is done. The engine advances as `feed` gives it records, so
-    there is nothing to run here. -/
-def Engine.handshake (engine : Engine) : IO Bool :=
-  return (← engine.state.get).client.connected
-
-/-- Whether the handshake is done and the certificate is accepted. -/
-def Engine.accepted (engine : Engine) : IO Bool :=
-  return (← engine.state.get).accepted
-
-/-- Give the engine records received from the PLC. The records it answers with wait for
-    `drain`, decrypted application data for `read`. On a protocol error it queues the
-    fatal alert, where there are keys to seal one, throws, and refuses every later
-    `feed` and `write`. -/
-def Engine.feed (engine : Engine) (data : ByteArray) : IO Unit := do
-  orFail (← engine.state.modifyGet (·.feed data))
-
-/-- Take the records the engine wants sent (possibly none). -/
-def Engine.drain (engine : Engine) : IO ByteArray :=
-  engine.state.modifyGet (·.drain)
-
-/-- Encrypt application data; its records wait for `drain`. Refused until the
-    certificate is accepted. -/
-def Engine.write (engine : Engine) (data : ByteArray) : IO Unit := do
-  orFail (← engine.state.modifyGet (·.write data))
-
-/-- Decrypt the application data the fed records complete (possibly none). Refused until
-    the certificate is accepted. -/
-def Engine.read (engine : Engine) : IO ByteArray := do
-  orFail (← engine.state.modifyGet (·.read))
-
-/-- A TLS 1.3 cipher suite, as OpenSSL names it. -/
-def suiteName : _root_.Tls.CipherSuite → String
-  | .aes128GcmSha256 => "TLS_AES_128_GCM_SHA256"
-  | .aes256GcmSha384 => "TLS_AES_256_GCM_SHA384"
-  | .chacha20Poly1305Sha256 => "TLS_CHACHA20_POLY1305_SHA256"
-
-/-- The negotiated version and cipher suite. -/
-def Engine.description (engine : Engine) : IO String :=
-  return s!"TLSv1.3 {suiteName (← engine.state.get).client.suite}"
-
-/-- `length` bytes of the RFC 8446 exporter for `label`, with no context. -/
-def Engine.exportKeyingMaterial (engine : Engine) (label : String) (length : UInt32) :
-    IO ByteArray := do
-  match _root_.Tls.Client.exportKeyingMaterial (← engine.state.get).client label length.toNat with
-  | .ok material => pure material
-  | .error error => fail error.render
+/-- Run one operation of `EngineState` on the engine's state. -/
+def Engine.run (engine : Engine) (operation : EngineState → α × EngineState) : IO α :=
+  engine.state.modifyGet operation
 
 end LeanS7CommPlus.Tls

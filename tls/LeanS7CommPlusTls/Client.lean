@@ -1,5 +1,5 @@
 import LeanS7CommPlus
-import LeanS7CommPlusTls.Engine
+import LeanS7CommPlusTls.TlsWire
 
 /-!
 # An S7CommPlus session over TLS
@@ -43,54 +43,15 @@ private def orFail [Repr ε] (label : String) (result : Except ε α) : IO α :=
   | .ok value => pure value
   | .error error => throw <| IO.userError s!"{label}: {reprStr error}"
 
-/-- The most bytes one COTP data unit carries here: below the 1024-byte TPDU. -/
-def maxUnit : Nat := 1000
+/-- The engine on the socket of a connection. -/
+def ioWire (connection : Transport.Connection) (engine : Engine) (timeoutMs : Option Nat) : TlsWire IO where
+  send unit := Transport.sendData connection.socket unit timeoutMs
+  receiveUnit := Transport.receiveData connection.socket timeoutMs
+  engine := engine.run
 
-/-- Send the records the engine has ready, in COTP data units. -/
-def flush (connection : Transport.Connection) (engine : Engine) (timeoutMs : Option Nat) : IO Unit := do
-  let out ← engine.drain
-  let mut offset := 0
-  while offset < out.size do
-    let piece := out.extract offset (offset + maxUnit)
-    Transport.sendData connection.socket piece timeoutMs
-    offset := offset + piece.size
-
-/-- Run the handshake, feeding it the PLC's records, for at most `rounds` round trips.
-    When the engine rejects a record, the alert it queued is sent before the error. -/
-def runHandshake (connection : Transport.Connection) (engine : Engine) (timeoutMs : Option Nat)
-    (rounds : Nat := 16) : IO Unit := do
-  for _ in [0:rounds] do
-    let done ← engine.handshake
-    flush connection engine timeoutMs
-    if done then return
-    let records ← Transport.receiveData connection.socket timeoutMs
-    try engine.feed records
-    catch error =>
-      try flush connection engine timeoutMs catch _ => pure ()
-      throw error
-  throw <| IO.userError s!"the TLS handshake did not finish within {rounds} round trips"
-
-/-- Send one plaintext frame and return the next whole S7CommPlus message, passing over
-    skippable SystemEvents. -/
-def TlsClient.roundTrip (client : TlsClient) (frame : ByteArray) : IO ByteArray := do
-  client.engine.write frame
-  flush client.connection client.engine client.timeoutMs
-  let mut buffer := ByteArray.empty
-  let mut skipped := 0
-  for _ in [0:4096] do
-    if buffer.size ≥ 4 && fragmentsComplete buffer then
-      match systemEventPayload? buffer with
-      | none => return buffer
-      | some payload =>
-        if systemEventSkippable payload && skipped < maxSystemEventsPerReply then
-          buffer := afterSystemEvent buffer
-          skipped := skipped + 1
-          continue
-        else
-          throw <| IO.userError s!"the PLC sent a SystemEvent instead of a reply ({payload.size} bytes)"
-    client.engine.feed (← Transport.receiveData client.connection.socket client.timeoutMs)
-    buffer := buffer ++ (← client.engine.read)
-  throw <| IO.userError "no whole reply within 4096 data units"
+/-- Send one plaintext frame and return the next whole S7CommPlus message (`roundTripW`). -/
+def TlsClient.roundTrip (client : TlsClient) : ByteArray → IO ByteArray :=
+  roundTripW (ioWire client.connection client.engine client.timeoutMs)
 
 /-- One request in the session phases before the IntegrityIds (V1 or V2 frame, plain
     session send): the reply payload (`tlsPlainStepW`, proved in `TlsSessionIO`). -/
@@ -128,58 +89,43 @@ structure LegitimationReport where
     secret for the new exchange). -/
 def TlsClient.authenticate (client : TlsClient) (password : String) (user : String := "") :
     IO (TlsClient × Option LegitimationReport) := do
-  let send (request : Request) : StateT TlsClient IO (UInt16 × ByteArray) := do
-    let (next, function, payload) ← (← get).stepReply request
-    set next
-    pure (function, payload)
   let before := client.protectionLevel
-  let ((state, result), client) ←
-    (legitimate send client.serverSessionVersion password user
-      { level := client.protectionLevel, omsSecret := client.omsSecret }).run client
-  let client := { client with protectionLevel := state.level, omsSecret := state.omsSecret }
+  let ((state, result), session, counters) ←
+    legitimateTlsW client.roundTrip client.session client.counters client.serverSessionVersion password user
+      { level := client.protectionLevel, omsSecret := client.omsSecret }
+  let client := { client with
+    session, counters, protectionLevel := state.level, omsSecret := state.omsSecret }
   match result, before, state.level with
   | .error error, _, _ => throw <| IO.userError error.message
   | .ok (some mode), some before, some after => pure (client, some { mode, before, after })
   | _, _, _ => pure (client, none)
 
 /-- Connect, run InitSSL and the TLS handshake, check the certificate, and open the
-    session: CreateObject, SetupSession, and the protection-level read s7commplus sends.
-    With a password, legitimate (`TlsClient.authenticate`) and close the connection if
-    that fails. -/
+    session (`openW`, proved in `TlsWireAssurance`). With a password, legitimate
+    (`TlsClient.authenticate`). The connection is closed if any of that fails. -/
 def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
     (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "")
     (peer : PeerProfile := .controller) :
     IO (TlsClient × String × Option LegitimationReport) := do
   let connection ← connectTransport host port timeoutMs
-  let plain : Client := { connection, session := Session.initial, timeoutMs }
-  let (plain, _) ← plain.step .initSsl
-  let engine ← Engine.new "" check
-  runHandshake connection engine timeoutMs
-  -- The engine passes no application data for a certificate it does not accept; stop here.
-  unless ← engine.accepted do
-    Transport.disconnect connection timeoutMs
-    throw <| IO.userError "the PLC's certificate does not match the pinned fingerprint"
-  -- s7commplus derives the secret right after the handshake and goes on without it.
-  let omsSecret ← try
-      pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))
-    catch _ => pure none
-  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret, peer }
-  -- CreateObject, SetupSession and the protection-level read s7commplus sends
-  -- (`openTlsSessionW`, proved in `TlsSessionIO`).
-  let opened ← openTlsSessionW client.roundTrip client.session
-  let client := { client with
-    session := opened.session, counters := opened.counters,
-    serverSessionVersion := opened.serverSessionVersion, protectionLevel := opened.protectionLevel }
-  let description ← engine.description
-  match password with
-  | none => pure (client, description, none)
-  | some password =>
-    try
+  try
+    let plain : Client := { connection, session := Session.initial, timeoutMs }
+    let (plain, _) ← plain.step .initSsl
+    let engine ← Engine.new "" check
+    let (opened, omsSecret) ← openW (ioWire connection engine timeoutMs) plain.session
+    let client : TlsClient := {
+      connection, engine, timeoutMs, omsSecret, peer
+      session := opened.session, counters := opened.counters
+      serverSessionVersion := opened.serverSessionVersion, protectionLevel := opened.protectionLevel }
+    let description ← engine.run fun state => (state.description, state)
+    match password with
+    | none => pure (client, description, none)
+    | some password =>
       let (client, report) ← client.authenticate password user
       pure (client, description, report)
-    catch error =>
-      try Transport.disconnect connection timeoutMs catch _ => pure ()
-      throw error
+  catch error =>
+    try Transport.disconnect connection timeoutMs catch _ => pure ()
+    throw error
 
 /-- One GetMultiVariables request and its reply. The reply carries its IntegrityId after
     the body and before four zero bytes (`… 00 00 05 00000000` from a CPU 1511-1 PN FW
