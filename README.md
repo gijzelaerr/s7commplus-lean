@@ -60,10 +60,11 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | SHA-256, SHA-1, HMAC | `Fips180`, `Fips180Assurance`, `Sha256` | `Fips180.sha256_eq`, `Fips180.sha1_eq` (the code computes the hashes FIPS 180-4 defines, bit for bit), `Fips180.k256_roots`, `Hmac.sha256_eq` |
 | AES-128, AES-256, CBC | `Fips197`, `Fips197Assurance`, `Aes`, `AesInverse` | `Fips197.aes128_eq`, `Fips197.aes256_eq` (the code computes the cipher FIPS 197 defines), `Fips197.sbox_eq`, `Aes.cbcDecrypt256_cbcEncrypt256` |
 | PRESENT-80, the GF(2¹²⁸) checksums | `Present80`, `Present80Assurance`, `Gf2`, `Gf2Assurance` | `Present80.rounds_eq` (the code computes the published cipher with three stated changes to its key schedule), `Checksum.multiply_eq`, `Plcsim.Ghash.mul_eq` |
+| The SessionKey ladder, P-256 | `CurveGroup`, `PrimeField`, `CurveAssurance`, `P256Assurance` | `Curve.xMultiply_eq` (the ladder gives the x-coordinate of the scalar multiple), `Plcsim.P256.point_mul`, `CurveGroup.Curve.add_assoc`, `Curve.xMultiply_shared` |
 | Legitimation | `Legitimation`, `TlsLegitimation` | `legitimationRefused_iff`, `legitimationOutcome_ok_iff`, `legitimate_omsSecret_after_response` |
 
-**Not proved:** the curve arithmetic (the SessionKey ladder, PLCSIM's P-256) is
-checked against known-answer vectors only, and none of the primitives is constant-time; the
+**Not proved:** that the blobs built from the cryptographic primitives are what the
+controllers expect is evidence (known answers and accepted keys), and none of the primitives is constant-time; the
 sockets and the random source are trusted. Over TLS, that data comes from the PLC whose
 certificate is pinned is proved on tls13-lean's proofs, if the cryptography holds
 ([tls/](tls/README.md#what-is-proved)). The IO code of the clients

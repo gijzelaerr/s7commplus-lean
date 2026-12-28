@@ -41,11 +41,12 @@ proof, and stay outside this definition.
 | SHA-1, SHA-256, HMAC | HMAC equals the RFC 2104 definition; SHA-1 and SHA-256 equal FIPS 180-4's (`Fips180Assurance`) | Done |
 | Blob assembly | The 180-byte blob is the documented layout of its parts; header fields round-trip | 1 PR |
 | SystemEvent between fragments | Reassembly skips a SystemEvent anywhere in a fragment run | 1 PR |
-| Curve ladder, GF(2^128) checksum | The ladder step agrees with the affine group law on the 160-bit curve; the checksum is GF multiplication | Checksum done (`Gf2Assurance`); the ladder is open, hardest item |
+| Curve ladder, P-256, GF(2^128) checksum | The ladder and P-256's double-and-add give scalar multiples under the affine group law, proved associative (`CurveAssurance`, `P256Assurance`); the checksum is GF multiplication (`Gf2Assurance`) | Done |
 
 Decision 3: structural properties only. Equality to the published definition has since been
-proved for SHA-1, SHA-256, AES, PRESENT-80 and the GF(2¹²⁸) checksums, beyond what the
-decision asks (`Fips180Assurance`, `Fips197Assurance`, `Present80Assurance`, `Gf2Assurance`). `native_decide` and
+proved for SHA-1, SHA-256, AES, PRESENT-80, the GF(2¹²⁸) checksums and both curves, beyond what
+the decision asks (`Fips180Assurance`, `Fips197Assurance`, `Present80Assurance`, `Gf2Assurance`,
+`CurveAssurance`, `P256Assurance`). `native_decide` and
 `bv_decide` stay out: they add `Lean.ofReduceBool`, which the audit refuses.
 
 ## Gaps: protocol surface not modelled

@@ -1,4 +1,5 @@
 import LeanS7CommPlus.Legitimation
+import LeanS7CommPlus.PrimeField
 
 /-!
 # The V1 SessionKey handshake of S7-PLCSIM (key family 03)
@@ -22,7 +23,8 @@ bonk-dev/HarpoS7, MIT):
 The random draws (key1, key2, the IVs and the ephemeral scalar) are parameters, so the
 oracle kinds `gcm24`, `plcsimblob` and `plcsimlegit` compare these byte for byte with
 s7commplus. Proved here: the sizes of every piece and where each field lies; that the
-base point is on the curve. `Gf2Assurance` proves GHASH's field multiplication.
+base point is on the curve. `Gf2Assurance` proves GHASH's field multiplication
+and `P256Assurance` the scalar multiplication.
 Nothing about the secrecy of the scheme is claimed.
 -/
 
@@ -108,18 +110,7 @@ def gy : Nat := 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51
 def onCurve (x y : Nat) : Bool :=
   x < p && y < p && (y * y) % p == (x * x * x + 3 * (p - 1) * x + b) % p
 
-/-- `base ^ exponent % modulus` by squaring. -/
-def powMod (base exponent modulus : Nat) : Nat := Id.run do
-  let mut result := 1 % modulus
-  let mut square := base % modulus
-  let mut e := exponent
-  for _ in [0:256] do
-    if e % 2 = 1 then result := result * square % modulus
-    square := square * square % modulus
-    e := e / 2
-  return result
-
-def inv (a : Nat) : Nat := powMod a (p - 2) p
+def inv (a : Nat) : Nat := PrimeField.power p 256 a (p - 2)
 
 /-- An affine point, `none` the point at infinity. -/
 abbrev Point := Option (Nat × Nat)
