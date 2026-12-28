@@ -14,7 +14,10 @@ require «s7commplus-lean» from ".."
 -- Follows main; lake-manifest.json records the commit.
 require «tls13-lean» from git "https://github.com/pb64-lean/tls13-lean" @ "main"
 
-lean_lib LeanS7CommPlusTls
+-- The globs also build the proofs (ClientFacts, EngineAssurance), which nothing imports.
+@[default_target]
+lean_lib LeanS7CommPlusTls where
+  globs := #[.andSubmodules `LeanS7CommPlusTls]
 
 @[default_target]
 lean_exe «s7commplus-lean-tls-cli» where

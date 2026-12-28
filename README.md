@@ -19,7 +19,7 @@ controllers.
 | Plain V1 | Reads, writes, browse, fragmented replies | None: every tested CPU needs a SessionKey or TLS |
 | V1 SessionKey, key family 00 | Yes | CPU 1512SP F-1 PN FW V2.6.1 (browse, read, write, key renewal); CPU 1511-1 PN FW V2.9.9 without TLS; CPU 1512SP F-1 PN FW V1.8.4 (symbolic reads) |
 | V1 SessionKey, key family 01 | Yes | CPU 1211C FW V4.5.2 configured as V4.2: browse, read, write, renewal, and password legitimation (right password accepted, wrong one refused); CPU 1215C FW V4.0: browse and symbolic reads |
-| TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0 |
+| TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0; the new exchange with a user name on a CPU 1211C FW V4.7 and a CPU 1512SP F-1 PN FW V4.1 |
 | PLCSIM key family 03 | Emulator only: reads, writes, browse, password legitimation; renewal refused as s7commplus refuses it | None |
 
 Not yet met by a controller: the new TLS legitimation exchange (AES-256-CBC, with a user
@@ -60,9 +60,10 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | Legitimation | `Legitimation`, `TlsLegitimation` | `legitimationRefused_iff`, `legitimationOutcome_ok_iff`, `legitimate_omsSecret_after_response` |
 
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
-SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
-the
-sockets, the random source and TLS itself (tls13-lean) are trusted. The IO code of the clients
+SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time; the
+sockets and the random source are trusted. Over TLS, that data comes from the PLC whose
+certificate is pinned is proved on tls13-lean's proofs, if the cryptography holds
+([tls/](tls/README.md#what-is-proved)). The IO code of the clients
 is proved on a trace of the wire: the request path (`ClientIO.exchange_ok`), the plain,
 SessionKey and TLS session setup (`ClientIO.openPlain_ok`, `SessionKeyIO.openSessionKey_ok`,
 `TlsSessionIO.openTls_ok`), every operation (`OperationsIO.readBlob_ok`, `MultiIO.readTags_ok`,
