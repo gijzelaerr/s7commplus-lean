@@ -56,7 +56,7 @@ and block upload and download (not implemented in Python either).
 
 | Python operation | Lean today | What it takes | Size |
 | --- | --- | --- | --- |
-| `write_tag`, `write_value` typed forms | Done for `write_tags`: `writeForm`, `typedValue_spec`, `PlcSession.writeTags`, fuzz kind `tagwrite`. `write_value` (Python values to bytes) is not modelled | | done |
+| `write_tag`, `write_value` typed forms | Done for `write_tags`: `writeForm`, `typedValue_spec`, `PlcSession.writeTags`, fuzz kind `tagwrite`. `read_value` and `write_value` of one tag: `TagValues`, fuzz kinds `tagvalue`, `tagvaluewrite`, `tagvalueint` (structs and arrays are not assembled) | | done |
 | `protection_level`, session info getters, `device_info` | Done: `Client.serverSessionRoles`, `sessionOmsVersion`, `deviceInfo` (device table generated from s7commplus), fuzz kinds `sessioninfo`, `createobj`. The TLS client keeps no CreateObject reply yet | | done |
 | `read_area`, `write_area` | Done: `ItemAddress.area`, `PlcSession.readArea`/`writeArea`; DB and area request payloads fuzzed byte for byte | | done |
 | `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | Done: `operatingStatePayload`, `clockWritePayload`, `PlcSession.setOperatingState`/`setClock`, CLI behind `--allow-control`, fuzz kinds `opstate`, `clockset` | | done |

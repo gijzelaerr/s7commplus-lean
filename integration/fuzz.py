@@ -34,6 +34,9 @@ and checks that the Lean encoders write the payloads of s7commplus `build_subscr
 `build_delete_subscription_request`, `_build_read_payload`, `_build_write_payload`,
 `_build_area_read_payload` and `_build_area_write_payload` byte for byte.
 
+For every software datatype it also compares the value of a tag's raw bytes and the bytes of
+a value with s7commplus's `values.decode` and `values.encode`, near the limits of each range.
+
 usage: fuzz.py [SEED]
 """
 
@@ -114,7 +117,9 @@ from s7commplus.subscription import (
     build_subscription_request,
     parse_subscription_notification,
 )
-from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
+from s7commplus.typeinfo import Softdatatype, parse_varname_list, parse_vartype_list
+from s7commplus.values import _FORMATS
+from s7commplus.values import decode as decode_value, encode as encode_value
 
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = ROOT / ".lake" / "build" / "bin" / ("s7commplus-lean-decode.exe" if os.name == "nt" else "s7commplus-lean-decode")
@@ -1541,6 +1546,146 @@ def check_encoders(rng: random.Random, count: int) -> None:
         raise SystemExit(f"{len(wrong)} encoded payloads differ")
 
 
+# The types whose Python value loses the nanoseconds; they also take the exact count.
+NANOSECOND_TYPES = (Softdatatype.LTIME, Softdatatype.LTOD, Softdatatype.LDT)
+VALUE_SIZES = {
+    Softdatatype.BOOL: 1, Softdatatype.BBOOL: 1, Softdatatype.CHAR: 1, Softdatatype.WCHAR: 2, Softdatatype.DATE: 2,
+    Softdatatype.TIME: 4, Softdatatype.TIMEOFDAY: 4, Softdatatype.S5TIME: 2, Softdatatype.DATEANDTIME: 8,
+    Softdatatype.LTIME: 8, Softdatatype.LTOD: 8, Softdatatype.LDT: 8,
+}
+VALUE_SIZES |= {sdt: struct.calcsize(fmt) for sdt, fmt in _FORMATS.items()}
+# The types s7commplus writes an int to, in the type's own unit.
+COUNT_TYPES = [sdt for sdt in _FORMATS if sdt not in (Softdatatype.REAL, Softdatatype.LREAL)] + [
+    Softdatatype.TIME, Softdatatype.LTIME, Softdatatype.S5TIME, Softdatatype.TIMEOFDAY, Softdatatype.LTOD, Softdatatype.LDT,
+]
+
+
+def value_text(sdt: Softdatatype, raw: bytes, value: object) -> str:
+    """A value of s7commplus's `decode` as the Lean oracle writes it (`Scalar.text`)."""
+    if sdt in NANOSECOND_TYPES:
+        count = int.from_bytes(raw, "big", signed=sdt is not Softdatatype.LTOD)
+        # What s7commplus returns is that count, cut to whole microseconds towards zero.
+        if isinstance(value, datetime.timedelta):
+            micros = value // datetime.timedelta(microseconds=1)
+        elif isinstance(value, datetime.datetime):
+            micros = (value - datetime.datetime(1970, 1, 1)) // datetime.timedelta(microseconds=1)
+        else:
+            assert isinstance(value, datetime.time)
+            micros = ((value.hour * 60 + value.minute) * 60 + value.second) * 1_000_000 + value.microsecond
+        if micros != (abs(count) // 1000) * (-1 if count < 0 else 1):
+            return f"{micros} us, not {count} ns"
+        return str(count)
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, float):
+        # Compared as bits. A NaN's payload may not survive Python's float, so its bits are the raw ones.
+        packed = raw if value != value else struct.pack(">f" if sdt is Softdatatype.REAL else ">d", value)
+        return str(int.from_bytes(packed, "big"))
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        if sdt in (Softdatatype.CHAR, Softdatatype.WCHAR):
+            return str(ord(value))
+        return value.encode("latin-1" if sdt is Softdatatype.STRING else "utf-16-be").hex() or "-"
+    if isinstance(value, datetime.datetime):
+        fields = (value.year, value.month, value.day, value.hour, value.minute, value.second, value.microsecond // 1000,
+                  value.isoweekday() % 7 + 1)
+        return ":".join(map(str, fields))
+    if isinstance(value, datetime.date):
+        return str((value - datetime.date(1990, 1, 1)).days)
+    if isinstance(value, datetime.timedelta):
+        return str(value // datetime.timedelta(milliseconds=1))
+    assert isinstance(value, datetime.time)
+    return str(((value.hour * 60 + value.minute) * 60 + value.second) * 1000 + value.microsecond // 1000)
+
+
+def random_value_raw(rng: random.Random, sdt: Softdatatype) -> bytes:
+    """Raw bytes for a tag, mostly of the type's size and often near a limit of its range."""
+    if sdt is Softdatatype.STRING:
+        maximum, length = rng.choice([1, 5, 20, 253, 254, 255]), rng.choice([0, 1, 4, 5, 6, 20, 254])
+        body = rng.randbytes(max(0, rng.choice([maximum, length, length - 1, maximum + 2])))
+        return (bytes([maximum, length]) + body)[: rng.choice([1, 2, 600, 600, 600, 600])]
+    if sdt is Softdatatype.WSTRING:
+        maximum, length = rng.choice([1, 5, 20, 16382, 16383]), rng.choice([0, 1, 2, 5, 6, 20])
+        units = b"".join(struct.pack(">H", unit) for unit in random_units(rng, max(length, min(maximum, 30))))
+        return (struct.pack(">HH", maximum, length) + units)[: rng.choice([3, 4, 4 + 2 * length, 4 + 2 * length - 1, 999, 999])]
+    size = VALUE_SIZES.get(sdt, rng.randrange(1, 9))
+    if rng.random() < 0.05:
+        return rng.randbytes(rng.choice([0, size - 1, size + 1]))
+    if sdt is Softdatatype.DATEANDTIME and rng.random() < 0.9:
+        fields = [rng.randrange(100), rng.randrange(14), rng.choice([rng.randrange(33), 28, 29, 30, 31]), rng.randrange(25),
+                  rng.randrange(61), rng.randrange(61), rng.randrange(100)]
+        return bytes(int(str(field), 16) for field in fields) + rng.randbytes(1)
+    if sdt is Softdatatype.S5TIME and rng.random() < 0.8:
+        return struct.pack(">H", rng.randrange(16) << 12 | int(str(rng.choice([rng.randrange(1000), rng.randrange(100) * 10])), 16))
+    limits = {Softdatatype.DATE: 65378, Softdatatype.TIMEOFDAY: 86_400_000, Softdatatype.LTOD: 86_400_000_000_000,
+              Softdatatype.LDT: 1 << 63}
+    if sdt in limits and rng.random() < 0.8:
+        count = rng.choice([limits[sdt] + rng.randrange(-2, 3), rng.randrange(limits[sdt]), rng.randrange(3)])
+        return count.to_bytes(size, "big")
+    return rng.choice([rng.randbytes(size), rng.randbytes(size), bytes(size), b"\xff" * size, b"\x80" + bytes(size - 1),
+                       b"\xd8" * size, b"\xdf" * size])
+
+
+def random_units(rng: random.Random, count: int) -> list[int]:
+    """UTF-16 code units, now and then a surrogate pair or half of one."""
+    units: list[int] = []
+    while len(units) < count:
+        kind = rng.random()
+        if kind < 0.1:
+            units += [rng.randrange(0xD800, 0xDC00), rng.randrange(0xDC00, 0xE000)]
+        elif kind < 0.12:
+            units.append(rng.randrange(0xD800, 0xE000))
+        else:
+            units.append(rng.choice([rng.randrange(0x20, 0x7F), rng.randrange(0xD800), 0xD7FF, 0xE000, 0xFFFF]))
+    return units[:count]
+
+
+def python_written(sdt: Softdatatype, value: object, declared: int = 0) -> str:
+    try:
+        return f"ok {encode_value(sdt, value, string_length=declared).hex()} 0"
+    except (TypeError, ValueError):
+        return "err"
+
+
+def check_tag_values(rng: random.Random, count: int) -> None:
+    """`TagValues` against s7commplus's `values`: the value of raw bytes, and the bytes of a value."""
+    cases: list[tuple[str, bytes, str]] = []
+    for sdt in Softdatatype:
+        for _ in range(count):
+            raw = random_value_raw(rng, sdt)
+            value = decode_value(sdt, raw)
+            decoded = not isinstance(value, bytes)
+            text = f"ok {value_text(sdt, raw, value)} 0" if decoded else "err"
+            cases.append(("tagvalue", bytes([sdt]) + raw, text))
+            if isinstance(value, float) and value != value:
+                continue
+            declared = rng.choice([0, 1, 5, 20, 254, 255, rng.randrange(1, 300), 16382, 16383])
+            source = int.from_bytes(raw, "big", signed=True) if decoded and sdt in NANOSECOND_TYPES else value
+            written = python_written(sdt, source, declared) if decoded else "err"
+            cases.append(("tagvaluewrite", struct.pack(">BH", sdt, declared) + raw, written))
+    for sdt in COUNT_TYPES:
+        limits = [0, 9990, 99900, 999000, 9990000, 86_400_000, 86_400_000_000_000]
+        limits += [1 << bits for bits in (7, 8, 15, 16, 31, 32, 63, 64)]
+        for _ in range(count):
+            number = rng.choice([1, -1]) * rng.choice(limits) + rng.randrange(-2, 3)
+            if rng.random() < 0.4:
+                number = rng.randrange(1, 1000) * rng.choice([1, 10, 100, 1000, 10000])
+            cases.append(("tagvalueint", bytes([sdt]) + number.to_bytes(17, "big", signed=True), python_written(sdt, number)))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{kind} {spec.hex()[:80]}: lean {line[:80]} python {want[:80]}"
+             for (kind, spec, want), line in zip(cases, lean) if line != want]
+    accepted = Counter(kind for kind, _, want in cases if want != "err")
+    print(f"{len(cases)} tag values ({', '.join(f'{kind} accepted {n}' for kind, n in accepted.items())}), {len(wrong)} differ")
+    for line in wrong[:20]:
+        print("  DIFFERENT", line)
+    if len(lean) != len(cases) or wrong:
+        raise SystemExit(f"{len(wrong)} tag values differ")
+
+
 def random_registry_script(rng: random.Random) -> tuple[bytes, str]:
     """A script of SubscriptionRegistry operations and s7commplus's results, as the
     `subregistry` kind of the Lean oracle prints them."""
@@ -1950,6 +2095,7 @@ def main() -> None:
     if different:
         raise SystemExit(f"{len(different)} inputs decode differently")
     check_encoders(rng, 300)
+    check_tag_values(rng, 200)
     check_registry(rng, 300)
     check_preset_streams()
     check_block_details()

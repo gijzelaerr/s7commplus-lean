@@ -3113,6 +3113,31 @@ def testTypedWrites : IO Unit := do
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"
 
+/-- Tag values: the bytes and refusals of s7commplus `values.decode` and `values.encode`. -/
+def testTagValues : IO Unit := do
+  let value (softdatatype : UInt8) (hex : String) :=
+    (TagValues.decodeTagValue softdatatype (hexBytes hex).data.toList).map (·.text)
+  let written (softdatatype : UInt8) (declared : Nat) (v : LeanS7.TagValue.Scalar) :=
+    (TagValues.encodeTagValue softdatatype declared v).map fun raw => toHex (bytes raw.toArray)
+  check (value 1 "02" == some "1") "any non-zero byte is a true BOOL"
+  check (value 5 "fffe" == some "-2") "an INT is signed"
+  check (value 4 "fffe" == some "65534") "a WORD is not"
+  check (value 5 "fe" == none) "an INT needs two bytes"
+  check (value 9 "ff62" == some "65378" && value 9 "ff63" == none) "a DATE ends on 2168-12-31"
+  check (value 10 "05265bff" == some "86399999" && value 10 "05265c00" == none) "a TIME_OF_DAY is within a day"
+  check (value 14 "2612281641470120" == some "2026:12:28:16:41:47:12:2") "a DATE_AND_TIME gets its own weekday"
+  check (value 14 "2602291641470120" == none) "2026 has no 29 February"
+  check (value 19 "0a024142" == some "4142" && value 19 "ff024142" == none) "a STRING holds 254 characters at most"
+  check (value 62 "00020002d83dde00" == some "d83dde00") "a WSTRING takes a surrogate pair"
+  check (value 62 "00020001d83dde00" == none) "but not half of one"
+  check (value 17 "00" == none) "a STRUCT has no value of its own"
+  check (written 19 4 (.chars [0x41, 0x42]) == some "040241420000") "a STRING is padded with zeros to its length"
+  check (written 19 1 (.chars [0x41, 0x42]) == none) "a STRING longer than declared is refused"
+  check (written 19 0 (.chars []) == none) "an unknown declared length is refused"
+  check (written 62 2 (.wchars [0x41]) == some "0002000100410000") "a WSTRING is padded too"
+  check (written 12 0 (.nat 9990) == some "0999" && written 12 0 (.nat 9991) == none)
+    "an S5TIME takes whole steps of a time base"
+
 /-- The subscription credit frame and the frame sorting of a waiting client. -/
 def testSubscriptionClient : IO Unit := do
   let session : Session := { phase := .ready, sessionId := 0x3a5, sequence := 7 }
@@ -3525,6 +3550,7 @@ def main : IO Unit := do
   testBlockProperties
   testIdentification
   testTypedWrites
+  testTagValues
   testSessionInfo
   testControl
   testSubscriptionRegistry
