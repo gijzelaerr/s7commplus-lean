@@ -914,9 +914,15 @@ the P-layer are permutations (`Present.sbox_perm`, `Present.pLayerBit_perm`), th
 schedule gives 32 round keys (`Present.roundKeys_length`), and the byte reversal around
 the block and the key register is an involution (`Present.byteReverse_byteReverse`).
 
-### The AES inverse
+### AES
 
-Module: `LeanS7CommPlus.AesInverse`.
+Modules: `LeanS7CommPlus.AesInverse`, `LeanS7CommPlus.Fips197`, `LeanS7CommPlus.Fips197Assurance`.
+
+`Fips197` writes AES as FIPS 197 does: arithmetic in GF(2⁸), the state of rows and columns,
+the four transformations and the key expansion. `Fips197.aes128_eq` and `Fips197.aes256_eq`
+prove that `Aes.encryptBlock` and `Aes.encryptBlock256` compute it for every key and block,
+and `Fips197.sbox_eq` that the S-box table is the inverse followed by the affine
+transformation.
 
 The inverse cipher undoes the encryption the client does, for every key schedule and
 round count: `Aes.decryptRounds_encryptRounds`, hence `Aes.decryptBlock_encryptBlock`
@@ -927,8 +933,7 @@ and `Aes.invMixRow_mixRow` on one column) and `Aes.addRoundKey_addRoundKey`. PKC
 `Aes.pkcs7Unpad_pkcs7Pad`. CBC: `Aes.cbcEncrypt256_eq` reads the client's loop as a
 chain over the data's 16-byte blocks, and `Aes.cbcDecrypt256_cbcEncrypt256` undoes it for
 data of whole blocks under any key and IV; `Aes.pkcs7Unpad_cbcDecrypt256` is the
-legitimation's padding and encryption undone. That the tables and rounds are FIPS-197's
-stays a known-answer boundary.
+legitimation's padding and encryption undone.
 
 ### Key renewal
 
@@ -1034,10 +1039,10 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
 
 ## Not proved
 
-- The cryptographic primitives AES-128, AES-256-CBC, the PRESENT-80 variant, the curve
-  ladder and the GF(2¹²⁸) checksum are checked against known-answer vectors from Python
-  only; none of them is proved equal to its standard. SHA-1, SHA-256 and HMAC are
-  (`Fips180.sha256_eq`, `Fips180.sha1_eq`, `Hmac.sha256_eq`). None is constant-time.
+- The PRESENT-80 variant, the curve ladder and the GF(2¹²⁸) checksum are checked against
+  known-answer vectors from Python only; none of them is proved equal to its published
+  definition. SHA-1, SHA-256, HMAC and AES are (`Fips180.sha256_eq`, `Fips180.sha1_eq`,
+  `Hmac.sha256_eq`, `Fips197.aes128_eq`, `Fips197.aes256_eq`). None is constant-time.
 - The IO code of the clients is proved for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
   (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup

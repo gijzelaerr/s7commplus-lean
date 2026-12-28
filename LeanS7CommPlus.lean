@@ -40,6 +40,7 @@ import LeanS7CommPlus.SessionKey
 import LeanS7CommPlus.KeyDerivation
 import LeanS7CommPlus.Aes
 import LeanS7CommPlus.AesInverse
+import LeanS7CommPlus.Fips197Assurance
 import LeanS7CommPlus.Blob
 import LeanS7CommPlus.BlobAssurance
 import LeanS7CommPlus.PresentAssurance
