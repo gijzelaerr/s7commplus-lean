@@ -564,6 +564,34 @@ def run_plcsim_checks(max_response_pdu: int | None) -> None:
         emulator.wait(timeout=30)
 
 
+def run_blob_key_checks() -> None:
+    """A CPU 1215C on FW V4.0: it advertises no key, so the client probes the S7-1200 keys, and
+    it verifies frames with the key inside the blob (gijzelaerr/s7commplus-python#335)."""
+    print("emulator sessionkey=True blob-key-signs=True")
+    emulator = subprocess.Popen(
+        [sys.executable, str(ROOT / "integration" / "emulator.py"), "--sessionkey", "--blob-key-signs"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert emulator.stdout is not None
+        port = int(emulator.stdout.readline())
+        for args, expected in ((("read", "1", "2", "4"), "02030405"), (("write", "7", "0", "aabb"), None), (("read", "7", "0", "2"), "aabb")):
+            result = subprocess.run(
+                [str(CLI), "--emulator", "--test-key2", KEY2.hex(), "127.0.0.1", str(port), *args],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            expect(
+                result.returncode == 0 and (expected is None or result.stdout.strip() == expected),
+                f"S7-1200 FW V4.0 without a key id: {' '.join(args)}: {result.stdout!r} {result.stderr!r}",
+            )
+    finally:
+        if emulator.stdin is not None:
+            emulator.stdin.close()
+        emulator.wait(timeout=30)
+
+
 def main() -> None:
     reconnect_checks()
     run_checks(None)
@@ -571,6 +599,7 @@ def main() -> None:
     patch_python_authenticator()
     run_checks(8, sessionkey=True)
     run_family00_checks()
+    run_blob_key_checks()
     run_plcsim_checks(None)
     run_plcsim_checks(8)
     print("integration: all checks passed")

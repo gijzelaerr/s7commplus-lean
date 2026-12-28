@@ -2,7 +2,7 @@
  "manifest_version": 1,
  "corpus": "s7commplus-lean-conformance",
  "corpus_version": "1.2.0",
- "lean_s7commplus_version": "0.2.0",
+ "lean_s7commplus_version": "0.3.0",
  "lean_toolchain": "leanprover/lean4:v4.37.0-rc1",
  "files": [
   {

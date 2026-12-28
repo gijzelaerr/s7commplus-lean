@@ -4,7 +4,7 @@ import LeanS7CommPlus.Client
 # Probing bundled keys across connections
 
 A CPU that advertises no public-key fingerprint (a CPU 1512SP F-1 PN on FW V1.8.4) is
-probed with the bundled S7-1500 keys, as s7commplus does: `Client.openWithCandidates`
+probed with the bundled S7-1500 or S7-1200 keys, as s7commplus does: `Client.openWithCandidates`
 runs the SessionKey setup with each key in turn, on a fresh connection for every key after
 the first, until the controller accepts one. It is `Client.openWithCandidatesW` on real
 connections (`Client.ioProbeOps`). Here the same code runs on a log of what it does with

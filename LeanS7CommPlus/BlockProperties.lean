@@ -32,7 +32,8 @@ theorem: replies of S7-1500s on FW V1.8, V2.9 and V3.0 compared with TIA Portal 
 parameters below. The theorems say what the reading does with them: a block object of
 attributes reads back as those attributes (`objectAttributes_block`), objects inside it are
 skipped (`directAttributes_nested`), and the data block kinds (`kindOfTypeInfo_global_iff`,
-`kindOfTypeInfo_instance_iff`, `kindOfTypeInfo_udt_iff`).
+`kindOfTypeInfo_instance_iff`, `kindOfTypeInfo_udt_iff`,
+`kindOfTypeInfo_technologyObject_iff`).
 
 The reference finds the block by searching the bytes for `0xA1` and the relation id, and steps
 over elements it does not know one byte at a time; here the reply is decoded as object trees
@@ -71,10 +72,12 @@ def blockPropertyAttributes : List UInt32 :=
     BlockAttribute.comment, BlockAttribute.identEs, BlockAttribute.typeInfoRid]
 
 /-- The block type of each ClassId seen for a block object (s7commplus `_BLOCK_TYPES`):
-    `Ids.DB_CLASS_RID` 2574, `FB_CLASS_RID` 2578, `FC_CLASS_RID` 2579, and the OBs
-    `PROGRAM_CYCLE_OB_CLASS_RID` 2647 (seen) and `CYCLIC_OB_CLASS_RID` 2640 (unverified). -/
+    `Ids.DB_CLASS_RID` 2574 and `TECHNOLOGY_OBJECT_CLASS_RID` 4600 (a technology object's DB,
+    such as the SpeedAxis in DB 333 of a CPU 1512SP F-1 PN FW V4.1.6), `FB_CLASS_RID` 2578,
+    `FC_CLASS_RID` 2579, and the OBs `PROGRAM_CYCLE_OB_CLASS_RID` 2647 (seen) and
+    `CYCLIC_OB_CLASS_RID` 2640 (unverified). -/
 def blockTypeOf (classId : UInt32) : Option String :=
-  if classId = 2574 then some "DB"
+  if classId = 2574 ∨ classId = 4600 then some "DB"
   else if classId = 2578 then some "FB"
   else if classId = 2579 then some "FC"
   else if classId = 2640 ∨ classId = 2647 then some "OB"
@@ -84,6 +87,7 @@ inductive DataBlockKind where
   | global
   | «instance»
   | udt
+  | technologyObject
   | unknown
   deriving BEq, DecidableEq, Repr
 
@@ -91,14 +95,19 @@ def DataBlockKind.name : DataBlockKind → String
   | .global => "global"
   | .instance => "instance"
   | .udt => "udt"
+  | .technologyObject => "technology_object"
   | .unknown => "unknown"
 
-/-- The type-info areas of the data block kinds (s7commplus `_datablock_kind`): a global DB's
-    type info is `0x9200` and its own number, an instance DB's lies in `0x9300`, a DB typed
-    with a UDT has one in `0x91FD` (optimized) or `0x91FF` (standard). -/
+/-- The type-info areas of the data block kinds (s7commplus `datablock_kind_from_type_info`): a
+    global DB's type info is `0x9200` and its own number, an instance DB's lies in `0x9300`, or
+    in `0x0205` for an instance DB of a system FB (the F-runtime DBs 30000 and up of a CPU 1512SP
+    F-1 PN FW V4.1.6), a DB typed with a UDT has one in `0x91FD` (optimized) or `0x91FF`
+    (standard), and a technology object's DB one in `0x0204` (the SpeedAxis of that CPU, the only
+    technology object seen). -/
 def globalTypeInfoArea : UInt32 := 0x9200
-def instanceTypeInfoArea : UInt32 := 0x9300
+def instanceTypeInfoAreas : List UInt32 := [0x9300, 0x0205]
 def udtTypeInfoAreas : List UInt32 := [0x91FD, 0x91FF]
+def technologyObjectTypeInfoArea : UInt32 := 0x0204
 
 /-- The kind of a data block without an IdentES document, from its type info. -/
 def kindOfTypeInfo (typeInfoRid : Option UInt32) (number : Option Nat) : DataBlockKind :=
@@ -106,8 +115,9 @@ def kindOfTypeInfo (typeInfoRid : Option UInt32) (number : Option Nat) : DataBlo
   | none => .unknown
   | some rid =>
     if rid >>> 16 = globalTypeInfoArea ∧ number = some (rid &&& 0xFFFF).toNat then .global
-    else if rid >>> 16 = instanceTypeInfoArea then .instance
+    else if rid >>> 16 ∈ instanceTypeInfoAreas then .instance
     else if rid >>> 16 ∈ udtTypeInfoAreas then .udt
+    else if rid >>> 16 = technologyObjectTypeInfoArea then .technologyObject
     else .unknown
 
 /-! ## The block's own attributes -/
@@ -276,30 +286,20 @@ theorem kindOfTypeInfo_global_iff (typeInfoRid : Option UInt32) (number : Option
   | none => simp [kindOfTypeInfo]
   | some rid =>
     simp only [kindOfTypeInfo, Option.some.injEq, exists_eq_left']
-    by_cases h : rid >>> 16 = globalTypeInfoArea ∧ number = some (rid &&& 0xFFFF).toNat
-    · simp [h]
-    · rw [if_neg h]
-      refine ⟨fun hk => ?_, fun hk => absurd hk h⟩
-      split at hk
-      · cases hk
-      · split at hk <;> cases hk
+    split <;> (try split) <;> (try split) <;> (try split) <;> simp_all
 
 theorem kindOfTypeInfo_instance_iff (typeInfoRid : Option UInt32) (number : Option Nat) :
     kindOfTypeInfo typeInfoRid number = .instance ↔
-      ∃ rid, typeInfoRid = some rid ∧ rid >>> 16 = instanceTypeInfoArea := by
+      ∃ rid, typeInfoRid = some rid ∧ rid >>> 16 ∈ instanceTypeInfoAreas := by
   cases typeInfoRid with
   | none => simp [kindOfTypeInfo]
   | some rid =>
     simp only [kindOfTypeInfo, Option.some.injEq, exists_eq_left']
-    have hne : instanceTypeInfoArea ≠ globalTypeInfoArea := by decide
-    by_cases hi : rid >>> 16 = instanceTypeInfoArea
-    · rw [if_neg (fun h => hne (hi ▸ h.1)), if_pos hi]
-      exact ⟨fun _ => hi, fun _ => rfl⟩
-    · rw [if_neg hi]
-      refine ⟨fun hk => ?_, fun hk => absurd hk hi⟩
-      split at hk
-      · cases hk
-      · split at hk <;> cases hk
+    split
+    · rename_i h
+      simp only [reduceCtorEq, false_iff]
+      rw [h.1]; decide
+    · split <;> (try split) <;> (try split) <;> simp_all
 
 theorem kindOfTypeInfo_udt_iff (typeInfoRid : Option UInt32) (number : Option Nat) :
     kindOfTypeInfo typeInfoRid number = .udt ↔
@@ -308,14 +308,41 @@ theorem kindOfTypeInfo_udt_iff (typeInfoRid : Option UInt32) (number : Option Na
   | none => simp [kindOfTypeInfo]
   | some rid =>
     simp only [kindOfTypeInfo, Option.some.injEq, exists_eq_left']
-    by_cases hu : rid >>> 16 ∈ udtTypeInfoAreas
-    · have hg : ¬(rid >>> 16 = globalTypeInfoArea ∧ number = some (rid &&& 0xFFFF).toNat) := by
-        intro h; rw [h.1] at hu; revert hu; decide
-      have hi : ¬(rid >>> 16 = instanceTypeInfoArea) := by
-        intro h; rw [h] at hu; revert hu; decide
-      rw [if_neg hg, if_neg hi, if_pos hu]
-      exact ⟨fun _ => hu, fun _ => rfl⟩
-    · refine ⟨fun hk => ?_, fun hk => absurd hk hu⟩
-      split at hk <;> (try split at hk) <;> (try split at hk) <;> first | cases hk | exact absurd ‹_› hu
+    split
+    · rename_i h
+      simp only [reduceCtorEq, false_iff]
+      rw [h.1]; decide
+    · split
+      · rename_i h
+        simp only [reduceCtorEq, false_iff]
+        intro hu
+        simp only [instanceTypeInfoAreas, udtTypeInfoAreas, List.mem_cons, List.mem_nil_iff, or_false] at h hu
+        rcases h with h | h <;> rcases hu with hu | hu <;> rw [h] at hu <;> exact absurd hu (by decide)
+      · split <;> (try split) <;> simp_all
+
+theorem kindOfTypeInfo_technologyObject_iff (typeInfoRid : Option UInt32) (number : Option Nat) :
+    kindOfTypeInfo typeInfoRid number = .technologyObject ↔
+      ∃ rid, typeInfoRid = some rid ∧ rid >>> 16 = technologyObjectTypeInfoArea := by
+  cases typeInfoRid with
+  | none => simp [kindOfTypeInfo]
+  | some rid =>
+    simp only [kindOfTypeInfo, Option.some.injEq, exists_eq_left']
+    split
+    · rename_i h
+      simp only [reduceCtorEq, false_iff]
+      rw [h.1]; decide
+    · split
+      · rename_i h
+        simp only [reduceCtorEq, false_iff]
+        intro ht
+        simp only [instanceTypeInfoAreas, List.mem_cons, List.mem_nil_iff, or_false] at h
+        rcases h with h | h <;> rw [h] at ht <;> exact absurd ht (by decide)
+      · split
+        · rename_i h
+          simp only [reduceCtorEq, false_iff]
+          intro ht
+          simp only [udtTypeInfoAreas, List.mem_cons, List.mem_nil_iff, or_false] at h
+          rcases h with h | h <;> rw [h] at ht <;> exact absurd ht (by decide)
+        · split <;> simp_all
 
 end LeanS7CommPlus

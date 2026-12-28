@@ -593,13 +593,16 @@ block, and a data block's kind from its type info when it has no IdentES documen
 `LeanS7CommPlus.IdentEs` reads that document with the preset dictionaries passed in at run
 time: the `HeaderData` fields and the `DatablockType` that decides a data block's kind
 (`kindOfDatablockType_shared`, `kindOfDatablockType_instance_iff`,
-`kindOfDatablockType_udt_iff`), with the type info deciding when it has none
+`kindOfDatablockType_udt_iff`, `kindOfDatablockType_technologyObject_iff`), with the type info deciding when it has none
 (`details_typeInfo`) and no kind for other blocks (`details_not_db`). The fuzz kind `identes`
 compares these fields with s7commplus for mutated documents, and the five captured replies
 below are read with s7commplus's dictionaries and compared field by field. `objectAttributes_block` and
 `directAttributes_nested`: the block's own attributes are read back and the objects
-inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff` and
-`kindOfTypeInfo_udt_iff` state when each kind is given. Five replies of a CPU 1512SP
+inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff`,
+`kindOfTypeInfo_udt_iff` and `kindOfTypeInfo_technologyObject_iff` state when each kind is
+given. A technology object's DB (ClassId 4600, type info in `0x0204`, IdentES `IDBofFBT` of an
+`FBT`) and an instance DB of a system FB (type info in `0x0205`) were seen on one CPU 1512SP F-1
+PN FW V4.1.6; they are named parameters, as s7commplus has them. Five replies of a CPU 1512SP
 F-1 PN FW V1.8.4 (`fixtures/s7-1500-v1.8-block-properties.json`) seed the differential
 fuzzer against s7commplus's block-properties parser, and the CLI's `block-properties`
 reads them from the emulator.
@@ -701,7 +704,9 @@ runs them on a trace. `OperationsIO.readBlob_sends`, `OperationsIO.writeBlob_sen
 `OperationsIO.readCpuState_sends`, `OperationsIO.setClock_sends` and the other `_sends`
 theorems: each sends exactly the frame `Client.prepare` makes of its one request, or nothing.
 `OperationsIO.readBlob_ok`: a read returns only the bytes of the reply's single BLOB result
-(`blobOfResults`). `OperationsIO.writeBlob_ok` with `OperationsIO.writeReplyAccepted_ok`: a
+(`blobOfResults`). `OperationsIO.readDb_ok_size`, `OperationsIO.readArea_ok_size` and
+`MultiIO.readDbMulti_ok`: a read of a byte range that succeeds returned exactly the size it
+asked for (`sizedBytes`); any other answer fails it. `OperationsIO.writeBlob_ok` with `OperationsIO.writeReplyAccepted_ok`: a
 write returns only when the reply's return value is zero and it names no item error.
 `OperationsIO.readSymbolicResult_ok`, `OperationsIO.listDataBlocks_ok`,
 `OperationsIO.readCpuState_ok`, `OperationsIO.readBlockProperties_ok`,
@@ -735,7 +740,9 @@ a legitimation answers what the draw made of the controller's 20-byte challenge 
 only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup sends exactly
 `sessionKeyRequests` (SessionKey setup, the activation for the families that send one, the
 two legitimation requests exactly when a password is given, the protection-level read), in
-that order, and no other frame.
+that order, and no other frame. The theorems hold for any draws, so also for a controller
+whose blob key signs (`blobKeySigns`), where the session key is key2 and the setup ends with the
+V2 object qualifier (`setupQualifierForm`).
 
 ### Subscriptions, alarms and operating-state changes
 
@@ -762,7 +769,7 @@ of the CPU's state.
 ### Probing bundled keys
 
 `Client.openWithCandidates` (a CPU that advertises no key, probed with the bundled S7-1500
-keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
+or S7-1200 keys) is `Client.openWithCandidatesW` on real connections; [ProbeIO](../LeanS7CommPlus/ProbeIO.lean)
 runs it on a log of keys tried and connections closed and opened, with every attempt's outcome
 an arbitrary function of what happened before. `ProbeIO.probe_log`: every run does a prefix of
 `ProbeIO.probeAll`, so the keys go in the given order, each at most once, and each key after
@@ -858,7 +865,9 @@ through the proved tree codec), the SessionKey setup, the activation and the
 protection-level read, and keyed sessions that seal every request with HMAC-SHA256
 and the next IntegrityId of its counter (`Session.sendKeyed_spec`,
 `Session.sendKeyed_opens`, `Session.sendKeyed_counter`) and accept a reply only if it
-is the state-resume sealing of its message (`Keyed.openReply_sound`). The real CPU
+is the sealing of its message under the state-resume or the feed-forward chain, or, from an
+S7-1200, with a tag of its own on each fragment (`Keyed.openReply_sound`,
+`Keyed.openReply_chained`). The real CPU
 1214C SetupSession, activation and protection-level read re-encode byte for byte;
 against the emulator, every request frame equals the Python client's, tags included.
 The public-key table and key ids derive from HarpoS7 (MIT, `LICENSE-HarpoS7`).

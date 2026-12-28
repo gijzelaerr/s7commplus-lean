@@ -36,13 +36,15 @@ def Request.integrityTail : Request → Nat
   | .exploreAlarms => 5
   | _ => 4
 
-/-- The session key and the IntegrityId counters of a keyed session. -/
+/-- The session key, the IntegrityId counters and the PLC's key family of a keyed session. -/
 structure Keyed where
   sessionKey : ByteArray
   counters : IntegrityCounters
+  family : KeyFamily
 
 /-- The state right after an accepted SessionKey setup: both counters at zero. -/
-def Keyed.install (sessionKey : ByteArray) : Keyed := { sessionKey, counters := {} }
+def Keyed.install (sessionKey : ByteArray) (family : KeyFamily) : Keyed :=
+  { sessionKey, counters := {}, family }
 
 def Keyed.mac (keyed : Keyed) : Mac := .hmacSha256 keyed.sessionKey
 
@@ -100,22 +102,25 @@ def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) (legitimate
 
 /-- Check a keyed reply, possibly fragmented, and return its message. A multi-fragment
     reply chains its fragments' tags in one of three ways, fixed for the whole reply, as
-    s7commplus `_fragment_hmac` detects them: the state-resume chain of real S7-1500
-    firmware, tags of their own on each fragment, or PLCSIM's feed-forward chain. A CPU
-    1211C FW V4.5.2 (key family 01) did not use the state-resume chain for an EXPLORE
-    reply in two fragments (s7commplus-lean run of 2026-11-29), which s7commplus accepts.
-    Every chain is keyed with the session key, and a single fragment opens the same way in
-    all three. -/
+    s7commplus `_fragment_hmac` detects them: the state-resume chain of real firmware,
+    PLCSIM's feed-forward chain, or, from an S7-1200 only, tags of their own on each
+    fragment. A CPU 1215C FW V4.0 (key family 01) and a CPU 1512SP F-1 PN FW V1.8 (00) use
+    the state-resume chain (s7commplus runs of 2026-12-25); a CPU 1211C FW V4.5.2 (01) did
+    not for an EXPLORE reply in two fragments (s7commplus-lean run of 2026-11-29), and
+    which of the other two it used was not recorded. Every chain is keyed with the session
+    key, and a single fragment opens the same way in all three. -/
 def Keyed.openReply (keyed : Keyed) (reply : ByteArray) : Except OpenError ByteArray :=
   match openFragments (.stateResume keyed.sessionKey) reply with
   | .ok message => .ok message
   | .error error =>
-    match openFragments (.independent keyed.mac) reply with
+    match openFragments (.feedForward keyed.mac) reply with
     | .ok message => .ok message
     | .error _ =>
-      match openFragments (.feedForward keyed.mac) reply with
-      | .ok message => .ok message
-      | .error _ => .error error
+      if keyed.family = .s71200 then
+        match openFragments (.independent keyed.mac) reply with
+        | .ok message => .ok message
+        | .error _ => .error error
+      else .error error
 
 /-! ## Where a keyed reply carries its IntegrityId
 
@@ -648,13 +653,14 @@ theorem Keyed.finishRenewal_unopened (keyed : Keyed) (newKey reply : ByteArray) 
   simp [Keyed.finishRenewal, h]
 
 /-- A keyed reply is accepted only if it is exactly the sealing of the message it yields
-    under one of the three chains, each keyed with the session key. -/
+    under one of the three chains, each keyed with the session key; tags of their own on
+    each fragment only from an S7-1200. -/
 theorem Keyed.openReply_sound (keyed : Keyed) (reply message : ByteArray)
     (h : keyed.openReply reply = .ok message) :
     ∃ pieces, message = joinFragments pieces ∧
       (reply = sealFragments (.stateResume keyed.sessionKey) pieces ∨
-        reply = sealFragments (.independent keyed.mac) pieces ∨
-        reply = sealFragments (.feedForward keyed.mac) pieces) := by
+        reply = sealFragments (.feedForward keyed.mac) pieces ∨
+        keyed.family = .s71200 ∧ reply = sealFragments (.independent keyed.mac) pieces) := by
   unfold Keyed.openReply at h
   split at h
   · rename_i hstate
@@ -663,17 +669,32 @@ theorem Keyed.openReply_sound (keyed : Keyed) (reply message : ByteArray)
     obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hstate
     exact ⟨pieces, hmessage, .inl hreply⟩
   · split at h
-    · rename_i hindependent
+    · rename_i hforward
       injection h with h
       subst h
-      obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hindependent
+      obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hforward
       exact ⟨pieces, hmessage, .inr (.inl hreply)⟩
     · split at h
-      · rename_i hforward
-        injection h with h
-        subst h
-        obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hforward
-        exact ⟨pieces, hmessage, .inr (.inr hreply)⟩
+      · rename_i hfamily
+        split at h
+        · rename_i hindependent
+          injection h with h
+          subst h
+          obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hindependent
+          exact ⟨pieces, hmessage, .inr (.inr ⟨hfamily, hreply⟩)⟩
+        · contradiction
       · contradiction
+
+/-- An S7-1500 or PLCSIM reply is accepted only under one of the two chains that bind a
+    fragment to the one before it. -/
+theorem Keyed.openReply_chained (keyed : Keyed) (reply message : ByteArray)
+    (hfamily : keyed.family ≠ .s71200) (h : keyed.openReply reply = .ok message) :
+    ∃ pieces, message = joinFragments pieces ∧
+      (reply = sealFragments (.stateResume keyed.sessionKey) pieces ∨
+        reply = sealFragments (.feedForward keyed.mac) pieces) := by
+  obtain ⟨pieces, hmessage, hreply | hreply | ⟨hs71200, _⟩⟩ := keyed.openReply_sound reply message h
+  · exact ⟨pieces, hmessage, .inl hreply⟩
+  · exact ⟨pieces, hmessage, .inr hreply⟩
+  · exact absurd hs71200 hfamily
 
 end LeanS7CommPlus

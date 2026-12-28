@@ -178,15 +178,48 @@ theorem readBlob_ok {client next : Client} {address : ItemAddress} {data : ByteA
   cases he
   exact ⟨payload, t₀, reply, results, hs, hd, (orFailW_ok hr).1, (orFailTextW_ok hb).1⟩
 
+theorem sizedBytes_ok {size : UInt32} {data out : ByteArray} (h : sizedBytes size data = .ok out) :
+    out = data ∧ out.size = size.toNat := by
+  unfold sizedBytes at h
+  split at h
+  · cases h; exact ⟨rfl, by assumption⟩
+  · cases h
+
+theorem readSizedBlob_sends (client : Client) (address : ItemAddress) (size : UInt32) :
+    Sends (traceOps.readSizedBlob client address size)
+      (frameOf client (.read (blobReadRequest client.qualifierForm address))) :=
+  sends_bind (readBlob_sends _ _) fun ⟨_, _⟩ => silent_bind (silent_orFailText _) fun _ => silent_pure _
+
+/-- A successful sized read is a successful `readBlob` that returned exactly `size` bytes. -/
+theorem readSizedBlob_ok {client next : Client} {address : ItemAddress} {size : UInt32} {data : ByteArray}
+    {t t' : Trace} (h : traceOps.readSizedBlob client address size t = .ok (next, data) t') :
+    ∃ t₁, traceOps.readBlob client address t = .ok (next, data) t₁ ∧ data.size = size.toNat := by
+  obtain ⟨⟨stepped, raw⟩, t₁, hx, h⟩ := bind_ok h
+  obtain ⟨checked, t₂, hs, h⟩ := bind_ok h
+  obtain ⟨he, -⟩ := pure_ok h
+  cases he
+  obtain ⟨rfl, hsize⟩ := sizedBytes_ok (orFailTextW_ok hs).1
+  exact ⟨t₁, hx, hsize⟩
+
+theorem readDb_ok_size {client next : Client} {db : UInt16} {start size : UInt32} {data : ByteArray}
+    {t t' : Trace} (h : traceOps.readDb client db start size t = .ok (next, data) t') :
+    data.size = size.toNat :=
+  (readSizedBlob_ok h).choose_spec.2
+
+theorem readArea_ok_size {client next : Client} {area : ControllerArea} {start size : UInt32} {data : ByteArray}
+    {t t' : Trace} (h : traceOps.readArea client area start size t = .ok (next, data) t') :
+    data.size = size.toNat :=
+  (readSizedBlob_ok h).choose_spec.2
+
 theorem readDb_sends (client : Client) (db : UInt16) (start size : UInt32) :
     Sends (traceOps.readDb client db start size)
       (frameOf client (.read (blobReadRequest client.qualifierForm (ItemAddress.db db start size)))) :=
-  readBlob_sends _ _
+  readSizedBlob_sends _ _ _
 
 theorem readArea_sends (client : Client) (area : ControllerArea) (start size : UInt32) :
     Sends (traceOps.readArea client area start size)
       (frameOf client (.read (blobReadRequest client.qualifierForm (ItemAddress.area area.rid start size)))) :=
-  readBlob_sends _ _
+  readSizedBlob_sends _ _ _
 
 theorem writeBlob_sends (client : Client) (address : ItemAddress) (data : ByteArray) :
     Sends (traceOps.writeBlob client address data)
@@ -392,7 +425,7 @@ theorem qualifierForm_io (client : Client) :
 
 theorem readDb_io (client : Client) (db : UInt16) (start size : UInt32) :
     PlcSession.readDb client db start size = (Client.wireOps client.ioWire).readDb client db start size := by
-  unfold PlcSession.readDb SessionOps.readDb SessionOps.readBlob
+  unfold PlcSession.readDb SessionOps.readDb SessionOps.readSizedBlob SessionOps.readBlob
   rw [readExchange_io, qualifierForm_io]
 
 theorem writeDb_io (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) :

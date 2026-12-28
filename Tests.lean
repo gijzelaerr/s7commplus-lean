@@ -666,6 +666,24 @@ def testBlockProperties : IO Unit := do
   check (kind (db 0x92000035 52) == some .unknown) "another DB's type info"
   check (kind (db 0x93000003 52) == some .instance) "instance DB"
   check (kind (db 0x91FD0003 52) == some .udt && kind (db 0x91FF0003 52) == some .udt) "UDT DBs"
+  check (kind (db 0x02050087 52) == some .instance) "instance DB of a system FB (F-runtime)"
+  check (kind (db 0x02040035 52) == some .technologyObject) "technology object's DB"
+  -- The SpeedAxis of a CPU 1512SP F-1 PN FW V4.1.6: DB 333, ClassId 4600 (lab, 2026-12-17)
+  let axis : List Item :=
+    [.objectStart 0x8A0E014D 4600 0 0 0, .attribute BlockAttribute.typeInfoRid (.scalar (.rid 0x02040035)), .objectEnd]
+  check (match blockProperties 0x8A0E014D axis with
+    | .ok p => p.blockType == some "DB" && p.dataBlockKind == some .technologyObject
+    | .error _ => false) "a technology object is a DB"
+  check (collectDataBlocks [.objectStart 3 0 0 0 0, .objectStart 0x8A0E014D 4600 0 0 0,
+      .attribute 2521 (.scalar (.uint 333)), .objectEnd, .objectEnd] 0 none == [(0x8A0E014D, "", 333)])
+    "collectDataBlocks lists a technology object's DB"
+  -- s7commplus typeinfo.SUPPORTED_SOFTDATATYPES
+  let browsed : List Nat := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 19, 20, 22, 40, 48, 49, 50, 51, 52, 53, 54,
+    55, 61, 62, 64, 65, 66, 128, 129, 130, 134, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 160,
+    161, 162, 163, 164, 168, 169, 170, 171, 173, 174, 175, 192, 193, 195, 196, 197, 200, 201, 208, 209, 210]
+  check ((List.range 256).all fun c => isBrowsedType (UInt8.ofNat c) == browsed.contains c) "browsed software datatypes"
+  check (processAreaRoots.map (·.1) == ["IArea", "QArea", "MArea", "S7Timers", "S7Counters"] &&
+    processAreaRoots.map (·.2.2) == [0x90010000, 0x90020000, 0x90030000, 0x90050000, 0x90060000]) "process areas"
   -- Only the block's own attributes count, the first of two, and only in an accepted form.
   let items : List Item :=
     [.objectStart 0x8A0E0034 2574 0 0 0, .objectStart 1 2 0 0 0,
@@ -1166,6 +1184,30 @@ def testSessionKeyWire : IO Unit := do
   check (namesS71500 ("2;6AG1 511-1AK02-2AB0;V2.9".toUTF8)) "a SIPLUS S7-1500 device string"
   check (!namesS71500 ("1;6ES7 215-1AG40-0XB0 ;V4.1".toUTF8)) "an S7-1200 device string"
   check (!namesS71500 ("6ES7 51".toUTF8)) "a truncated order number"
+  -- A CPU 1215C (6ES7 215-1HG40-0XB0) on FW V4.0 advertises no key: the S7-1200 candidates,
+  -- key2 as the session key, and TIA Portal V21's end of the setup (capture of 2026-12-22,
+  -- supplied by a user; s7commplus tests/test_s7_1200_v40_session_key.py).
+  check ((familyFingerprints .s71200).contains "01:BD426B091F08731A") "the key TIA uses for FW V4.0"
+  let some v40Frame := hexToBytes? (
+    "720100b532000004ca0000000236000287518709a100000120821f0000a38169001500a3822b00048280808000a3822d0015104f4d53502e" ++
+    "52454c2e363035382e3130a3822f1002140b44a835cbb2f75e26f8d6d4f7d85029e30c0a47a3823200170000013a823b00048300823c0004" ++
+    "8300823d00048480c100823e00048480c100823f00151b313b36455337203231352d31484734302d30584230203b56342e30824000150632" ++
+    "3b3130373382410003000300a20000000072010000")
+    | throw <| IO.userError "V4.0 CreateObject hex"
+  match decodeCreateObjectReply (v40Frame.extract 14 (v40Frame.size - 4)) with
+  | .error error => throw <| IO.userError s!"V4.0 CreateObject: {repr error}"
+  | .ok reply =>
+    check (reply.fingerprint.isNone && reply.challenge.any (·.size == 20)) "a challenge and no key id"
+    check (blobKeySigns reply && setupQualifierForm reply == .vlq) "the blob's key signs"
+    check (!blobKeySigns { reply with fingerprint := some "01:BD426B091F08731A" }) "not when a key is advertised"
+    let challenge := reply.challenge.getD ByteArray.empty
+    let (blob, sessionKey) ← drawBlob .s71200 publicKey challenge none (blobKeySigns reply)
+    let securityKey := SecurityKey.ofKeys .s71200 publicKey sessionKey blob
+    check (leNat (blob.extract 16 24) == securityKey.symmetricKey.id.toNat) "the setup announces the blob key's id"
+    let payload := setupSessionKeyPayload reply.sessionId securityKey.encode reply.serverSessionVersion
+      (setupQualifierForm reply)
+    let tiaEnd := (hexToBytes? "8241000300030000000004e88969001200000000896a001300896b0004000000000000").getD ByteArray.empty
+    check (payload.extract (payload.size - tiaEnd.size) payload.size == tiaEnd) "TIA Portal's end of the setup"
   -- The real CPU 1214C setup: its SecurityKey decodes, and its public key id is ours.
   let realSetup ← fixtureMessage "SetupSession (client-to-plc)"
   let realPayload := realSetup.extract 14 realSetup.size
@@ -1185,7 +1227,7 @@ def testSessionKeyWire : IO Unit := do
   -- The real activation, protection-level read, read and write messages carry the
   -- IntegrityIds of the keyed counters.
   let realSession : Session := { phase := .ready, sessionId := 0x39b, sequence := 3 }
-  let keyed := Keyed.install testKey
+  let keyed := Keyed.install testKey .s71500
   let activation ← fixtureMessage "request function 0x04F2 (client-to-plc)"
   check (realSession.keyedMessage .activate 0 == activation) "real activation message"
   let protection ← fixtureMessage "request function 0x0586 (client-to-plc)"
@@ -1642,7 +1684,7 @@ def testReplyIntegrityIds : IO Unit := do
   let errorReply : ResponseHeader := { opcode := 0x32, function := errorFunction, sequence := 3, transportFlags := 0x34 }
   check (checkReplyTo read (some 5) errorReply (hexBytes "8104")).toBool "a generic error reply is not checked"
   -- Opening a keyed reply: the HMAC, then the id.
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let reply := sealV3 keyed.mac (hexBytes "320000054c0000000334" ++ hexBytes "0001001400040200000000000500000000")
   check (keyed.openReplyTo read (some 5) reply).toBool "a keyed read reply with IntegrityId 5 opens"
   match keyed.openReplyTo read (some 4) reply with
@@ -1715,7 +1757,7 @@ def testReplyIntegrityIdSessions : IO Unit := do
       keyQualifier := 0 }
   -- After CreateObject (sequence 0) and the SessionKey setup (sequence 1).
   let start : Session := { phase := .ready, sessionId := 0x70400000, sequence := 2 }
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let run (family : KeyFamily) (label : String) (session : Session) (keyed : Keyed)
       (steps : List (Request × UInt32)) : IO (Session × Keyed) := do
     let mut state := (session, keyed)
@@ -1796,7 +1838,7 @@ def testS71200Controller : IO Unit := do
   check (!sendsActivation .s71200) "an S7-1200 session is not activated"
   check (sendsActivation .s71500) "an S7-1500 session is"
   -- A two-fragment reply opens under each chain s7commplus accepts, and not when changed.
-  let keyed := Keyed.install (seqBytes 24 3 1)
+  let keyed := Keyed.install (seqBytes 24 3 1) .s71200
   let pieces := [hexBytes "320000004bb0000000534000000000106a1", hexBytes "a3816900150a504c4350726f6772616d"]
   for (label, sealed) in [("state-resume", sealFragments (.stateResume keyed.sessionKey) pieces),
       ("per-fragment", sealFragments (.independent keyed.mac) pieces),
@@ -1805,6 +1847,10 @@ def testS71200Controller : IO Unit := do
     | .ok message => check (message == joinFragments pieces) s!"{label} reply opens to its message"
     | .error _ => throw <| IO.userError s!"{label} reply refused"
     check (keyed.openReply (flipByte sealed 40)).toBool.not s!"{label} reply with a changed byte refused"
+    -- Only an S7-1200 may tag each fragment on its own.
+    for family in [KeyFamily.s71500, .plcsim] do
+      check ((({ keyed with family } : Keyed).openReply sealed).toBool == (label != "per-fragment"))
+        s!"{label} reply of another family"
 
 /-- Facts from the first run against a real controller, a CPU 1512SP F-1 PN FW V2.6.1
     (key family 00, V1 SessionKey, no TLS), on 2026-11-29. -/
@@ -1814,7 +1860,7 @@ def testS71500Controller : IO Unit := do
   check ((Request.read { addresses := [], form := .vlq, keyQualifier := 0 }).integrityTail == 4)
     "other requests keep four"
   -- The write counter continues from the activation: activation 3, first write 4.
-  let keyed : Keyed := { sessionKey := ByteArray.empty, counters := { read := 1, write := 1 } }
+  let keyed : Keyed := { sessionKey := ByteArray.empty, counters := { read := 1, write := 1 }, family := .s71500 }
   let after := keyed.continueAfterActivation .s71500 4
   check (after.counters.write == 4 && after.counters.read == 1) "S7-1500: writes continue at 4"
   check ((keyed.continueAfterActivation .s71200 4).counters == keyed.counters)
@@ -1872,7 +1918,7 @@ def testLegitimation : IO Unit := do
       | throw <| IO.userError "setup"
     check (setupFrame == frame 4) "setup frame with a Lean-built blob"
     let ready : Session := { phase := .ready, sessionId := reply.sessionId, sequence := 3 }
-    let some (activation, _, ready, keyed) := ready.sendKeyed (Keyed.install sessionKey) .activate
+    let some (activation, _, ready, keyed) := ready.sendKeyed (Keyed.install sessionKey .s71500) .activate
       | throw <| IO.userError "activation"
     check (activation == frame 6) "activation frame"
     let some (challengeRead, _, ready, keyed) := ready.sendKeyed keyed (.getVarSubstreamedV1 303)
@@ -1941,7 +1987,7 @@ def testRenewal : IO Unit := do
   let challenge := seqBytes 20 1 0
   let some publicKey := publicKey? "01:BD426B091F08731A" | throw <| IO.userError "public key"
   let oldKey := deriveSessionKey key2 challenge
-  let keyed : Keyed := { sessionKey := oldKey, counters := { read := 2, write := 2 } }
+  let keyed : Keyed := { sessionKey := oldKey, counters := { read := 2, write := 2 }, family := .s71500 }
   let session : Session := { phase := .ready, sessionId := 1, sequence := 5 }
   let some (challengeRead, _, session, keyed) := session.sendKeyed keyed (.getVarSubstreamedV1 303)
     | throw <| IO.userError "challenge read"
@@ -3351,6 +3397,10 @@ def testIdentEs : IO Unit := do
   let d := details (p 2574 (some 0x92000005)) doc
   check (d.author == some "A" && d.version == some "0.2" && d.family == none) "header fields"
   check (d.dataBlockKind == some .udt && d.typeName == some "Motor" && d.typeNumber == some 7) "UDT-typed DB"
+  let axisDoc := (Xml.document "<IdentES><DatablockType type=\"IDBofFBT\" oftype=\"FBT\" /></IdentES>").toOption
+  let axis := details (p 4600 (some 0x02040035)) axisDoc
+  check (axis.dataBlockKind == some .technologyObject && axis.dataBlockType == some "IDBofFBT" && axis.typeName == none)
+    "technology object's DB"
   let fb := details (p 2578 none) doc
   check (fb.dataBlockKind == none && fb.typeName == none && fb.author == some "A") "an FB has no data block kind"
   let bare := details (p 2574 (some 0x92000005)) none

@@ -24,7 +24,7 @@ transport:
     read-lids AREA LID...              the datatype and the value's bytes
     type-of AREA                       the type-info id of an access area
     type-info                          every type object and its members
-    symbols                            every tag of every data block
+    symbols                            every tag of every data block and process area
     read-tag BLOCK.TAG                 a tag's datatype and bytes
     read-multi DB:START:SIZE...        one line per range
     write-multi DB:START:HEX...        one line per item

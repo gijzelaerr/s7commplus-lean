@@ -119,6 +119,14 @@ def writeBatchWith {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {σ : 
 def ItemResult.bytes (result : ItemResult) : Except UInt64 ByteArray :=
   result.map Value.rawBytes
 
+/-- Refuses a batch in which a value is not the size its range asked for (`sizedBytes`). -/
+def checkSizes : List UInt32 → List (Except UInt64 ByteArray) → Except String Unit
+  | size :: sizes, .ok data :: results => do
+    let _ ← sizedBytes size data
+    checkSizes sizes results
+  | _ :: sizes, .error _ :: results => checkSizes sizes results
+  | _, _ => .ok ()
+
 /-- The roots of each tag's block, as `resolveTagLeaves` reads them. -/
 def tagRootOf (roots : List (String × UInt32 × UInt32)) (block : String) : Option (UInt32 × UInt32) :=
   (roots.find? (·.1 == block)).map (·.2)
@@ -166,12 +174,14 @@ def writeItems (session : σ) (items : List (ItemAddress × Value)) (limits : Ba
   writeBatchWith session ops.writeExchange limits (ops.frameOverhead session) (ops.qualifierForm session) items
 
 /-- Read several data-block ranges `(db, start, size)`: per range, its bytes or its PLC
-    error (s7commplus `db_read_multi`). -/
+    error (s7commplus `db_read_multi`). A value of another size than its range fails the read. -/
 def readDbMulti (session : σ) (ranges : List (UInt16 × UInt32 × UInt32)) (limits : BatchLimits := {}) :
     m (σ × List (Except UInt64 ByteArray)) := do
   let (session, results) ← ops.readItems session
     (ranges.map fun (db, start, size) => ItemAddress.db db start size) limits
-  pure (session, results.map ItemResult.bytes)
+  let results := results.map ItemResult.bytes
+  orFailTextW (checkSizes (ranges.map fun (_, _, size) => size) results)
+  pure (session, results)
 
 /-- Write bytes at several data-block offsets `(db, start, data)`, each as a BLOB
     (s7commplus `db_write_multi`): per item, `none` or its PLC error. -/

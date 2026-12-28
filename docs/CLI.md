@@ -32,7 +32,7 @@ Commands:
 | `browse` | The data blocks, by number and name |
 | `program-objects` | Every object of the program, children before their parent: `RID CLASS NUMBER LANGUAGE KNOWHOW UNLINKED NAME` (`-` for an absent number or language), as s7commplus `program_objects()` lists them |
 | `explore-xml RID ZLIB_DICTS_DIR` | The first zlib document (block interface, IdentES and so on) in the object's EXPLORE reply, as s7commplus `explore_xml()` finds it, or `none` |
-| `symbols` | Every tag of every data block, with its access sequence and datatype, as s7commplus's browse() prints it |
+| `symbols` | Every tag of every data block, then of the process areas (IArea, QArea, MArea, S7Timers, S7Counters), with its access sequence and datatype, as s7commplus's browse() prints it: only tags of the types browse() lists (`typeinfo.SUPPORTED_SOFTDATATYPES`) |
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID [ZLIB_DICTS_DIR]`, `identify`, `clock` | The CPU's operating state, a block's properties (with the preset dictionaries also its IdentES author, family, user-defined ID, version and data block kind), the I&M records and module name, the PLC clock |
 | `comments ZLIB_DICTS_DIR` | The comments typed in TIA Portal on every data block member and process-area tag, one `NAME<TAB>LANGUAGE<TAB>TEXT` line each (tabs, line ends and backslashes escaped), as s7commplus `get_comments()` resolves them. The preset dictionaries are LGPL-3.0 and not shipped: pass the zlib_dicts directory of the s7commplus package |

@@ -10,7 +10,7 @@ reply after the session setup into fragments of at most that many bytes. With
 `--sessionkey`, it runs in V1 SessionKey mode (integration/sessionkey_emulator.py), with
 a key of family 01, or of family 00 with `--family00` as well.
 
-usage: emulator.py [--sessionkey [--family00]] [MAX_RESPONSE_PDU]
+usage: emulator.py [--sessionkey [--family00 | --blob-key-signs]] [MAX_RESPONSE_PDU]
 """
 
 import sys
@@ -103,10 +103,14 @@ def main() -> None:
     # --rst-after-read: reset the connection after every GetMultiVariables reply, as some
     # S7-1200 firmware does after a symbolic read (s7commplus rst_after_symbolic_read).
     rst = "--rst-after-read" in arguments
-    numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00", "--plcsim", "--rst-after-read")]
+    # --blob-key-signs: advertise no key and verify frames with KEY2 itself, as a CPU 1215C on FW
+    # V4.0 does (BlobKeyServer).
+    blob_key_signs = "--blob-key-signs" in arguments
+    flags = ("--sessionkey", "--family00", "--plcsim", "--rst-after-read", "--blob-key-signs")
+    numbers = [argument for argument in arguments if argument not in flags]
     max_response_pdu = int(numbers[0]) if numbers else None
     server = (
-        make_server(max_response_pdu, fingerprint)
+        make_server(max_response_pdu, fingerprint, blob_key_signs)
         if sessionkey
         else S7CommPlusServer(max_response_pdu=max_response_pdu, rst_after_symbolic_read=rst)
     )
