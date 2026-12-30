@@ -99,6 +99,24 @@ def roundTripW (wire : TlsWire m) (frame : ByteArray) : m ByteArray := do
   flushW wire
   awaitReplyW wire .empty 0 maxReplyUnits
 
+/-- The next S7CommPlus frame the PLC sent inside TLS, reading at most `fuel` data units. -/
+def receiveFrameW (wire : TlsWire m) : Nat → m ByteArray
+  | 0 => failW s!"no whole frame within {maxReplyUnits} data units"
+  | fuel + 1 => do
+    let frame ← wire.attempt (·.nextFrame)
+    if 4 ≤ frame.size then pure frame else do
+      feedW wire
+      receiveFrameW wire fuel
+
+/-- The session inside TLS as a `Wire`: a frame is sent in TLS records, and what is received is
+    one frame of the decrypted data at a time. `Client`'s operations run over it as they do
+    over a socket without TLS. -/
+def sessionWire (wire : TlsWire m) : Wire m where
+  send frame := do
+    wire.attempt (·.write frame)
+    flushW wire
+  receiveUnit := receiveFrameW wire (maxReplyUnits + 1)
+
 /-- One request of a legitimation over `roundTrip` (`tlsStepReplyW`), the session and its
     counters kept as state. -/
 def legitimationSendW (roundTrip : ByteArray → m ByteArray) (request : Request) :

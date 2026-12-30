@@ -43,20 +43,21 @@ open LeanS7 ClientIO OperationsIO SessionKeyIO
 
 /-! ## Sessions of the same kind -/
 
-/-- `next` is plain or keyed as `client` is, so it has the same qualifier form and frame
+/-- `next` is plain, keyed or inside TLS as `client` is, so it has the same qualifier form and frame
     overhead. -/
-def SameKind (client next : Client) : Prop := next.keyed.isSome = client.keyed.isSome
+def SameKind (client next : Client) : Prop :=
+  next.keyed.isSome = client.keyed.isSome ∧ next.tls.isSome = client.tls.isSome
 
-theorem SameKind.refl (client : Client) : SameKind client client := rfl
+theorem SameKind.refl (client : Client) : SameKind client client := ⟨rfl, rfl⟩
 
 theorem SameKind.trans {a b c : Client} (h₁ : SameKind a b) (h₂ : SameKind b c) : SameKind a c :=
-  Eq.trans h₂ h₁
+  ⟨h₂.1.trans h₁.1, h₂.2.trans h₁.2⟩
 
 theorem SameKind.qualifierForm {a b : Client} (h : SameKind a b) : b.qualifierForm = a.qualifierForm := by
-  unfold Client.qualifierForm; rw [h]
+  unfold Client.qualifierForm Client.identified; rw [h.1, h.2]
 
 theorem SameKind.frameOverhead {a b : Client} (h : SameKind a b) : b.frameOverhead = a.frameOverhead := by
-  unfold Client.frameOverhead; rw [h]
+  unfold Client.frameOverhead Client.identified; rw [h.1, h.2]
 
 theorem prepare_keyed {client : Client} {request : Request} {frame : ByteArray} {header : RequestHeader}
     {sent : Session} {keyed : Option Keyed} (h : client.prepare request = some (frame, header, sent, keyed)) :
@@ -65,9 +66,11 @@ theorem prepare_keyed {client : Client} {request : Request} {frame : ByteArray} 
   cases hk : client.keyed with
   | none =>
     rw [hk] at h
-    simp only [Option.map_eq_some_iff] at h
-    obtain ⟨_, -, he⟩ := h
-    cases he; rfl
+    dsimp only at h
+    split at h <;>
+    · simp only [Option.map_eq_some_iff] at h
+      obtain ⟨_, -, he⟩ := h
+      cases he; rfl
   | some k =>
     rw [hk] at h
     simp only [Option.map_eq_some_iff] at h
@@ -88,7 +91,7 @@ theorem step_sent {client next : Client} {request : Request} {sessionId : ByteAr
     SentRequests t t' [request] ∧ SameKind client next := by
   refine ⟨sentRequests_step h, ?_⟩
   obtain ⟨_, _, _, _, _, hp, -⟩ := step_ok h
-  exact prepare_keyed hp
+  exact ⟨prepare_keyed hp, by rw [step_tls h]; exact Option.isSome_map⟩
 
 /-- `f` succeeds only after sending `request` of its argument, once, and keeps the
     session's kind. -/
@@ -120,7 +123,7 @@ theorem explore_sent {client next : Client} {exploreId : UInt32} {attributes : L
   obtain ⟨⟨stepped, payload⟩, t₁, hs, h⟩ := bind_ok h
   obtain ⟨hsent, hk⟩ := step_sent hs
   dsimp only at h
-  cases hx : exploreItems payload (stepped.peer == .controller) stepped.keyed.isSome with
+  cases hx : exploreItems payload (stepped.peer == .controller) stepped.exploreIdentified with
   | ok value =>
     rw [hx] at h
     obtain ⟨he, ht⟩ := pure_ok h

@@ -327,6 +327,58 @@ theorem step_ok {client next : Client} {request : Request} {sessionId : ByteArra
     cases he
     exact ⟨frame, replyFrame, reply, header, sent, hp, hs, ha, hr⟩
 
+/-- A successful step moved the IntegrityId counters of a session inside TLS past its request. -/
+theorem step_tls {client next : Client} {request : Request} {sessionId : ByteArray → Option UInt32}
+    {t t' : Trace} {payload : ByteArray}
+    (h : client.stepW traceWire request sessionId t = .ok (next, payload) t') :
+    next.tls = client.tlsAfter request := by
+  unfold Client.stepW at h
+  obtain ⟨⟨reply, payload', header, sent, keyed, notifications⟩, t₁, hx, h⟩ := bind_ok h
+  dsimp only at h
+  cases hr : sent.receive request header reply (sessionId payload') with
+  | none => rw [hr] at h; exact absurd h failW_not_ok
+  | some session =>
+    rw [hr] at h
+    obtain ⟨he, -⟩ := pure_ok h
+    cases he
+    rfl
+
+/-- What a session inside TLS sends for a request, and accepts as its reply: the V2 frame with
+    the IntegrityId its own counter holds, answered by a reply that carries the id the request
+    expects (`tlsReplyIntegrityId`, for reads). -/
+theorem step_tls_ok {client next : Client} {counters : IntegrityCounters} {request : Request}
+    {sessionId : ByteArray → Option UInt32} {t t' : Trace} {payload : ByteArray}
+    (hkeyed : client.keyed = none) (htls : client.tls = some counters)
+    (h : client.stepW traceWire request sessionId t = .ok (next, payload) t') :
+    ∃ frame header sent after reply,
+      client.session.sendV2 counters request = some (frame, header, sent, after) ∧ next.tls = some after ∧
+      checkReplyTo request (tlsReplyIntegrityId request (counters.next request.function).1 header.sequence)
+        reply payload = .ok () ∧
+      sent.receive request header reply (sessionId payload) = some next.session := by
+  obtain ⟨frame, replyFrame, reply, header, sent, hp, -, ha, hr⟩ := step_ok h
+  have ht := step_tls h
+  unfold Client.prepare at hp
+  simp only [hkeyed, htls, Option.map_eq_some_iff] at hp
+  obtain ⟨⟨frame', header', sent', after⟩, hs, he⟩ := hp
+  simp only [Prod.mk.injEq] at he
+  obtain ⟨rfl, rfl, rfl, -⟩ := he
+  refine ⟨_, _, _, after, reply, hs, ?_, ?_, hr⟩
+  · rw [ht, Client.tlsAfter, htls]
+    exact congrArg some (Session.sendV2_spec _ _ _ _ _ _ _ hs).2.2.2.1.symm
+  · unfold Client.acceptReply at ha
+    simp only [hkeyed, htls, bind, Except.bind, pure, Except.pure] at ha
+    split at ha
+    · cases ha
+    · split at ha
+      · cases ha
+      · split at ha
+        · cases ha
+        · split at ha
+          · cases ha
+          · rename_i hc
+            cases ha
+            exact hc
+
 /-- A request without an answer sends the prepared frame once, or nothing. -/
 theorem sendOnly_sends (client : Client) (request : Request) (refusal : String) (t : Trace) :
     (after (client.sendOnlyW traceWire request refusal t)).sent =

@@ -14,34 +14,35 @@ With a password, `TlsClient.connect` legitimates after the protection-level read
 s7commplus `authenticate()` does (`LeanS7CommPlus.legitimate`): the legacy exchange or
 the new one, which the firmware picks, the latter with an optional user name and a key
 from the TLS exporter secret for `EXPERIMENTAL_OMS`.
+
+Once open, the session is a `Client` with IntegrityId counters (`Client.tls`), and every
+operation is the plain client's own, run over `sessionWire`: reads, writes, browsing, data
+and alarm subscriptions, and reconnecting. So the theorems about those operations hold here.
 -/
 
 namespace LeanS7CommPlus.Tls
 
 open LeanS7 LeanS7CommPlus
 
+/-- What a TLS session was opened with, for `TlsClient.reconnect` (s7commplus keeps the
+    `connect()` arguments). -/
+structure TlsParameters where
+  host : String
+  port : UInt16
+  check : CertificateCheck
+  password : Option String
+  user : String
+
 structure TlsClient where
-  connection : Transport.Connection
+  /-- The session, its subscriptions and its connection. -/
+  client : Client
   engine : Engine
-  session : Session
-  counters : IntegrityCounters := {}
-  timeoutMs : Option Nat
-  /-- The ServerSessionVersion from CreateObject, whose device string picks the
-      legitimation exchange. -/
-  serverSessionVersion : ByteArray := .empty
+  parameters : TlsParameters
   /-- The effective protection level last read, `none` when the PLC did not report one. -/
   protectionLevel : Option UInt32 := none
   /-- The TLS exporter secret for `EXPERIMENTAL_OMS`, rolled after each new-mode
       legitimation; `none` when the engine could not export it. -/
   omsSecret : Option ByteArray := none
-  /-- The s7commplus emulator sends its EXPLORE replies without the ExploreId and
-      IntegrityId a controller puts before the objects (`exploreItems`). -/
-  peer : PeerProfile := .controller
-
-private def orFail [Repr ε] (label : String) (result : Except ε α) : IO α :=
-  match result with
-  | .ok value => pure value
-  | .error error => throw <| IO.userError s!"{label}: {reprStr error}"
 
 /-- The engine on the socket of a connection. -/
 def ioWire (connection : Transport.Connection) (engine : Engine) (timeoutMs : Option Nat) : TlsWire IO where
@@ -49,31 +50,19 @@ def ioWire (connection : Transport.Connection) (engine : Engine) (timeoutMs : Op
   receiveUnit := Transport.receiveData connection.socket timeoutMs
   engine := engine.run
 
-/-- Send one plaintext frame and return the next whole S7CommPlus message (`roundTripW`). -/
-def TlsClient.roundTrip (client : TlsClient) : ByteArray → IO ByteArray :=
-  roundTripW (ioWire client.connection client.engine client.timeoutMs)
+/-- This client's engine on its socket. -/
+def TlsClient.wire (client : TlsClient) : TlsWire IO :=
+  ioWire client.client.connection client.engine client.client.timeoutMs
 
-/-- One request in the session phases before the IntegrityIds (V1 or V2 frame, plain
-    session send): the reply payload (`tlsPlainStepW`, proved in `TlsSessionIO`). -/
-def TlsClient.plainStep (client : TlsClient) (request : Request)
-    (sessionId : ByteArray → Option UInt32 := fun _ => none) : IO (TlsClient × ByteArray) := do
-  let (session, payload) ← tlsPlainStepW client.roundTrip client.session request sessionId
-  pure ({ client with session }, payload)
+/-- Run an operation of the plain client on the session inside TLS. -/
+def TlsClient.over (client : TlsClient) (operation : Wire IO → Client → IO (Client × α)) : IO (TlsClient × α) := do
+  let (next, value) ← operation (sessionWire client.wire) client.client
+  pure ({ client with client := next }, value)
 
-/-- One request with an IntegrityId in a V2 frame (`Session.sendV2`): the reply's
-    function (the request's, or the generic error) and payload. A read reply must carry
-    the request's id plus its sequence number (`tlsReplyIntegrityId`), from a controller
-    and from the s7commplus emulator since gijzelaerr/s7commplus-python#288
-    (`tlsStepReplyW`, proved in `TlsSessionIO`). -/
-def TlsClient.stepReply (client : TlsClient) (request : Request) : IO (TlsClient × UInt16 × ByteArray) := do
-  let (session, counters, function, payload) ←
-    tlsStepReplyW client.roundTrip client.session client.counters request
-  pure ({ client with session, counters }, function, payload)
-
-/-- One request with an IntegrityId in a V2 frame: the reply payload. -/
-def TlsClient.step (client : TlsClient) (request : Request) : IO (TlsClient × ByteArray) := do
-  let (client, _, payload) ← client.stepReply request
-  pure (client, payload)
+/-- `TlsClient.over` for an operation that returns the client alone. -/
+def TlsClient.after (client : TlsClient) (operation : Wire IO → Client → IO Client) : IO TlsClient := do
+  let next ← operation (sessionWire client.wire) client.client
+  pure { client with client := next }
 
 /-- What a legitimation did: the exchange, and the protection level before and after. -/
 structure LegitimationReport where
@@ -86,15 +75,21 @@ structure LegitimationReport where
     the PLC grants full access, or the password is empty. Fails when the PLC refuses
     the credentials, when its protection level did not drop, or when it cannot be
     legitimated (no protection level, firmware without legitimation, no exporter
-    secret for the new exchange). -/
+    secret for the new exchange). It reads the replies as they come, so it is refused while
+    the session has subscriptions, whose notifications could come between. -/
 def TlsClient.authenticate (client : TlsClient) (password : String) (user : String := "") :
     IO (TlsClient × Option LegitimationReport) := do
+  let some counters := client.client.tls | throw <| IO.userError "not a TLS session"
+  unless client.client.registry.states.isEmpty && client.client.alarmIds.isEmpty do
+    throw <| IO.userError "legitimate before subscribing"
+  let serverSessionVersion := (client.client.createReply.map (·.serverSessionVersion)).getD .empty
   let before := client.protectionLevel
   let ((state, result), session, counters) ←
-    legitimateTlsW client.roundTrip client.session client.counters client.serverSessionVersion password user
+    legitimateTlsW (roundTripW client.wire) client.client.session counters serverSessionVersion password user
       { level := client.protectionLevel, omsSecret := client.omsSecret }
   let client := { client with
-    session, counters, protectionLevel := state.level, omsSecret := state.omsSecret }
+    client := { client.client with session, tls := some counters }
+    protectionLevel := state.level, omsSecret := state.omsSecret }
   match result, before, state.level with
   | .error error, _, _ => throw <| IO.userError error.message
   | .ok (some mode), some before, some after => pure (client, some { mode, before, after })
@@ -114,9 +109,10 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
     let engine ← Engine.new "" check
     let (opened, omsSecret) ← openW (ioWire connection engine timeoutMs) plain.session
     let client : TlsClient := {
-      connection, engine, timeoutMs, omsSecret, peer
-      session := opened.session, counters := opened.counters
-      serverSessionVersion := opened.serverSessionVersion, protectionLevel := opened.protectionLevel }
+      client := { connection, timeoutMs, peer, session := opened.session, tls := some opened.counters,
+                  createReply := some opened.createReply }
+      engine, omsSecret, protectionLevel := opened.protectionLevel
+      parameters := { host, port, check, password, user } }
     let description ← engine.run fun state => (state.description, state)
     match password with
     | none => pure (client, description, none)
@@ -127,52 +123,58 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
     try Transport.disconnect connection timeoutMs catch _ => pure ()
     throw error
 
-/-- One GetMultiVariables request and its reply. The reply carries its IntegrityId after
-    the body and before four zero bytes (`… 00 00 05 00000000` from a CPU 1511-1 PN FW
-    V2.9.9); its value is checked in `TlsClient.stepReply`. -/
-def TlsClient.readExchange (client : TlsClient) (request : ReadRequest) : IO (TlsClient × ReadReply) := do
-  let (client, payload) ← client.step (.read request)
-  pure (client, ← orFail "read reply" (decodeWithIntegrity (.trailing 4) decodeReadReply payload))
+/-- Close this connection and open another the same way: the same certificate check, and the
+    same password and user name if there were any (s7commplus `reconnect()`). The data
+    subscriptions are kept as ones to create again (`Client.carryOver`). -/
+def TlsClient.reconnect (client : TlsClient) : IO TlsClient := do
+  let parameters := client.parameters
+  try Transport.disconnect client.client.connection client.client.timeoutMs catch _ => pure ()
+  let (fresh, _, _) ← TlsClient.connect parameters.host parameters.port parameters.check client.client.timeoutMs
+    parameters.password parameters.user client.client.peer
+  pure { fresh with client := client.client.carryOver fresh.client }
 
-/-- One SetMultiVariables request and its reply, the IntegrityId after the body and
-    before four zero bytes (`00 00 06 00000000` from a CPU 1511-1 PN FW V2.9.9,
-    s7commplus's debug log of 2026-11-29). -/
-def TlsClient.writeExchange (client : TlsClient) (request : WriteRequest) : IO (TlsClient × WriteReply) := do
-  let (client, payload) ← client.step (.write request)
-  pure (client, ← orFail "write reply" (decodeWithIntegrity (.trailing 4) decodeWriteReply payload))
+/-- Create a data subscription to these items: its object id. -/
+def TlsClient.subscribe (client : TlsClient) (items : List Subscription.RefItem)
+    (options : SubscriptionOptions := {}) : IO (TlsClient × UInt32) := do
+  match ← client.over fun wire session => session.trySubscribeW wire items options with
+  | (client, .ok id) => pure (client, id)
+  | (_, .error message) => throw <| IO.userError message
 
-/-- One EXPLORE: a controller sends the ExploreId and the IntegrityId before the
-    objects, the emulator neither. -/
-def TlsClient.exploreTrees (client : TlsClient) (exploreId : UInt32) (attributes : List UInt32) :
-    IO (TlsClient × List Item) := do
-  let (client, payload) ← client.step (.explore exploreId attributes)
-  let header := client.peer == .controller
-  match exploreItems payload header header with
-  | .ok items => pure (client, items)
-  | .error message => throw <| IO.userError message
+/-- Create as many data subscriptions as the items need (`Client.subscribeAll`). -/
+def TlsClient.subscribeAll (client : TlsClient) (items : List Subscription.RefItem)
+    (options : SubscriptionOptions := {}) : IO (TlsClient × List UInt32 × Option String) :=
+  client.over fun wire session => session.subscribeAllW wire items options
 
-/-- One EXPLORE that the controller may refuse or answer with something else. -/
-def TlsClient.tryExplore (client : TlsClient) (exploreId : UInt32) (attributes : List UInt32) :
-    IO (TlsClient × Option (List Item)) := do
-  let (client, payload) ← client.step (.explore exploreId attributes)
-  let header := client.peer == .controller
-  pure (client, (exploreItems payload header header).toOption)
+/-- Create the data subscriptions of the previous session again (`Client.resubscribe`). -/
+def TlsClient.resubscribe (client : TlsClient) :
+    IO (TlsClient × List (Nat × UInt32) × List (Nat × String)) :=
+  client.over fun wire session => session.resubscribeEachW wire session.registry.restorable [] []
 
-/-- Request frames over TLS carry an IntegrityId and no HMAC. -/
-def TlsClient.frameOverhead : Nat := requestFrameOverhead true false
-
-/-- The TLS client runs every operation of `PlcSession`: reads and writes by address or
-    by name, batches, browsing and type information, as the plain client does. Requests
-    use the VLQ object qualifier. -/
+/-- The TLS client runs every operation of `PlcSession` with the plain client's code, over
+    TLS (`TlsClient.over`). -/
 instance : PlcSession TlsClient where
-  readExchange := TlsClient.readExchange
-  writeExchange := TlsClient.writeExchange
-  explore := TlsClient.exploreTrees
-  tryExplore := TlsClient.tryExplore
-  qualifierForm := fun _ => .vlq
-  frameOverhead := fun _ => TlsClient.frameOverhead
-  getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
-  setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
+  readExchange := fun client request => client.over fun wire session => session.readExchangeW wire request
+  writeExchange := fun client request => client.over fun wire session => session.writeExchangeW wire request
+  explore := fun client id attributes => client.over fun wire session => session.exploreTreesW wire id attributes
+  tryExplore := fun client id attributes => client.over fun wire session => session.tryExploreW wire id attributes
+  exploreRaw := fun client id attributes => client.over fun wire session => session.exploreRawW wire id attributes
+  reconnect := TlsClient.reconnect
+  resubscribe := TlsClient.resubscribe
+  qualifierForm := fun client => client.client.qualifierForm
+  frameOverhead := fun client => client.client.frameOverhead
+  getVariable := fun client objectId address =>
+    client.over fun wire session => session.stepW wire (.getVariableOf objectId address)
+  setVariable := fun client objectId address value =>
+    client.over fun wire session => session.stepW wire (.setVariableOf objectId address value)
+  subscribe := fun client items options => client.subscribe items options
+  receiveNotification := fun client id =>
+    client.over fun wire session => session.receiveNotificationW wire id maxNotificationRounds
+  unsubscribe := fun client id => client.after fun wire session => session.unsubscribeW wire id
+  readAlarms := fun client => client.over fun wire session => session.readAlarmsW wire
+  subscribeAlarms := fun client options => client.over fun wire session => session.subscribeAlarmsW wire options
+  receiveAlarmNotification := fun client =>
+    client.over fun wire session => session.receiveAlarmNotificationW wire maxNotificationRounds
+  unsubscribeAlarms := fun client id => client.after fun wire session => session.unsubscribeAlarmsW wire id
 
 /-- Read `size` bytes at `start` of data block `db` (`PlcSession.readDb`). -/
 def TlsClient.readDb (client : TlsClient) (db : UInt16) (start size : UInt32) :
@@ -201,6 +203,6 @@ def TlsClient.listDataBlocks (client : TlsClient) : IO (TlsClient × List (UInt3
   PlcSession.listDataBlocks client
 
 def TlsClient.close (client : TlsClient) : IO Unit :=
-  Transport.disconnect client.connection client.timeoutMs
+  Transport.disconnect client.client.connection client.client.timeoutMs
 
 end LeanS7CommPlus.Tls

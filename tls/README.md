@@ -24,9 +24,11 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
   `LeanS7CommPlus.legitimate`, and opening a session with the library's
   `openTlsSessionW`. It runs over any way to send and receive COTP data units.
 - `LeanS7CommPlusTls/TlsWireAssurance.lean`: the proofs about that code, below.
-- `LeanS7CommPlusTls/Client.lean`: that code on a socket, after InitSSL, and the client's
-  operations: V2 requests with IntegrityIds through the library's `tlsStepReplyW` (proved
-  on a trace in `TlsSessionIO`).
+- `LeanS7CommPlusTls/SessionWireAssurance.lean`: the proofs about the client's operations over
+  it, below.
+- `LeanS7CommPlusTls/Client.lean`: that code on a socket, after InitSSL. The open session is a
+  `Client` of the library with IntegrityId counters, and every operation is the library's own,
+  run over `sessionWire`: reads, writes, browsing, subscriptions, alarms and reconnecting.
 - `TlsCliMain.lean`: `s7commplus-lean-tls-cli`.
 - `integration.py`: the CLI against the Python s7commplus emulator with TLS.
 
@@ -67,6 +69,15 @@ session makes of those messages in the library's own proofs (`TlsSessionIO.openT
 legitimation sends nothing (`step_refused`, `legitimate_refused`, `open_refused`), so
 nothing made of the password leaves the client. A request sends the engine's records once,
 in order, whatever comes back (`roundTrip_sent`, `units_join`).
+
+`operation_from_pinned` does the same for the operations of an open session. Each theorem
+`Joined.…` in `SessionWireAssurance` says that an operation that succeeds through TLS gives what
+it gives on a plain trace of the frames the PLC sent inside TLS: one request, a credit update,
+waiting for a frame, creating and deleting a data or alarm subscription, receiving a notification
+or an alarm, reading the active alarms, an EXPLORE, and a read or write exchange. So the library's
+theorems about these operations hold over TLS, no other peer can put a value, a notification or
+an alarm into the session, and `operation_step_refused` and `sendOnly_refused` say that nothing is
+sent while the certificate is not accepted.
 
 This is conditional. It assumes that the C primitives compute their models, that signatures
 are not forged and the PLC's key is not stolen, that transcript hashes do not collide, that
@@ -140,7 +151,9 @@ must fail, the pin before the session opens. The emulator serves DB41 symbolical
 (`register_symbolic_db`) with the type information and bytes of a standard-access DB
 captured from a CPU 1512C-1 PN FW V2.9, so `symbols`, `type-of`, `type-info`,
 `read-tag`, `read-tags`, `read-lids`, `read-lids-multi` and `write-lids-multi` run
-against it too, some split over several requests with `--max-items`. The read and write replies end with the
+against it too, some split over several requests with `--max-items`. A data subscription runs past
+its first credits, is created again after a reconnect, and the emulator's refusal of an alarm
+subscription is reported. The read and write replies end with the
 IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's decoding
 of them, one item or several, is checked here as well as on hardware. That layout needs
 the emulator from s7commplus#284: up to 0.9.0 the V2 emulator sent

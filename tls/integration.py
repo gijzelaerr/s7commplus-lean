@@ -436,6 +436,56 @@ def symbolic(check: list[str], port: int, server: S7CommPlusServer) -> None:
     expect(unknown.returncode == 1, "read-tag of an unknown name fails", unknown)
 
 
+def subscriptions(check: list[str], port: int, server: S7CommPlusServer) -> None:
+    """Data subscriptions, alarms, several commands and reconnecting, all inside TLS.
+
+    More notifications than the initial credit limit (10): without the client's credit
+    updates the emulator would stop notifying.
+    """
+    label, count = check[0], 15
+    db = server.get_db(7)
+    assert db is not None
+    db.data[:4] = b"\x01\x02\x03\x04"
+    items = ["0x8A0E0007:3:0:4", "0x8A0E0001:3:0:2", "0x8A0E0063:2"]
+    process = subprocess.Popen(
+        [str(CLI), *check, "--emulator", "127.0.0.1", str(port), "subscribe", str(count), *items],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        assert process.stdout is not None
+        first = process.stdout.readline().strip()
+        expect(re.fullmatch(r"1=01020304 2=[0-9a-f]{4} 3=error 19", first) is not None, f"{label}: first notification {first!r}")
+        later = []
+        for value in range(10, 10 + count - 1):
+            db.data[:4] = bytes([value]) * 4
+            later.append(process.stdout.readline().strip())
+        expected = [f"1={bytes([value]).hex() * 4}" for value in range(10, 10 + count - 1)]
+        expect(later == expected, f"{label}: later notifications carry only the changed item, past the credit limit: {later!r}")
+        _, stderr = process.communicate(timeout=30)
+        expect(process.returncode == 0, f"{label}: subscribe unsubscribes and exits cleanly: {stderr.strip()!r}")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    again = cli(check, port, "subscribe-reconnect", "1", *items[:2], options=("--emulator",))
+    lines = again.stdout.splitlines()
+    expect(
+        again.returncode == 0 and len(lines) == 3 and lines[0] == lines[2] and lines[1].startswith("restored "),
+        f"{label}: a subscription is created again after reconnecting", again,
+    )
+    commands = ("read", "1", "2", "4", ";", "alarms", ";", "reconnect", ";", "read", "1", "2", "4")
+    several = cli(check, port, *commands, options=("--emulator",))
+    expect(
+        several.returncode == 0 and several.stdout.splitlines() == ["02030405", "0 alarms", "02030405"],
+        f"{label}: reads, the active alarms and a reconnect on one command line", several,
+    )
+    refused = cli(check, port, "subscribe-alarms", "1", options=("--emulator",))
+    expect(
+        refused.returncode == 1 and "0x800000000000fff1" in refused.stderr.lower(),
+        f"{label}: the emulator's refusal of an alarm subscription is reported", refused,
+    )
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         key_path, cert_path, der = self_signed(Path(temporary))
@@ -485,6 +535,7 @@ def main() -> None:
                     many,
                 )
                 symbolic(check, port, server)
+                subscriptions(check, port, server)
             missing = cli(["--insecure"], port, "read", "99", "0", "1")
             expect(missing.returncode == 1 and "PLC error 0x" in missing.stderr, "a read of a missing DB is refused", missing)
             wrong = cli(["--pin", "00" * 32], port, "browse")

@@ -49,6 +49,12 @@ inductive EngineRun (config : Config) (check : CertificateCheck) : EngineState �
   | read {state : EngineState} {received bytes : ByteArray} :
       EngineRun config check state received → state.read.1 = .ok bytes →
       EngineRun config check state.read.2 (received ++ bytes)
+  | frameRefused {state : EngineState} {received : ByteArray} {message : String} :
+      EngineRun config check state received → state.nextFrame.1 = .error message →
+      EngineRun config check state.nextFrame.2 received
+  | frame {state : EngineState} {received bytes : ByteArray} :
+      EngineRun config check state received → state.nextFrame.1 = .ok bytes →
+      EngineRun config check state.nextFrame.2 (received ++ bytes)
 
 /-- The engine's client is a run of tls13-lean's client, whose plaintext is what was read
     and what waits. -/
@@ -93,6 +99,35 @@ theorem Explained.step {config : Config} {check : CertificateCheck} {state : Eng
   · have accepted := before.accepted some
     exact accepted_of_view (state := state) rfl
       (step_retains used stepped (accepted_iff.mp accepted).1) accepted
+
+theorem frameLength_le (buffer : ByteArray) : frameLength buffer ≤ buffer.size := by
+  unfold frameLength
+  split
+  · omega
+  · split
+    · exact Nat.le_refl _
+    · simp only
+      split
+      · omega
+      · split
+        · rename_i h; exact h.1
+        · omega
+
+theorem frameLength_cases (buffer : ByteArray) : frameLength buffer = 0 ∨ 4 ≤ frameLength buffer := by
+  unfold frameLength
+  split
+  · exact .inl rfl
+  · split
+    · right; omega
+    · simp only
+      split
+      · exact .inl rfl
+      · split <;> (right; omega)
+
+theorem extract_split (bytes : ByteArray) {n : Nat} (h : n ≤ bytes.size) :
+    bytes = bytes.extract 0 n ++ bytes.extract n bytes.size := by
+  rw [ByteArray.extract_append_extract]
+  simp [Nat.max_eq_right h]
 
 theorem EngineRun.explained {config : Config} {check : CertificateCheck} {state : EngineState}
     {received : ByteArray} (executed : EngineRun config check state received) :
@@ -141,6 +176,42 @@ theorem EngineRun.explained {config : Config} {check : CertificateCheck} {state 
       exact ⟨before.check_eq, ⟨initial, ops, out, used, started, executed, same,
         by simpa using plaintext⟩, fun _ => open_⟩
     · cases read
+  | @frameRefused state received message _ refused before =>
+    unfold EngineState.nextFrame at refused ⊢
+    split at refused
+    · cases refused
+    · rename_i closed
+      rw [ite_eq_right closed]
+      exact before
+  | @frame state received bytes _ read before =>
+    unfold EngineState.nextFrame at read ⊢
+    split at read
+    · rename_i open_
+      cases read
+      rw [ite_eq_left open_]
+      obtain ⟨initial, ops, out, used, started, executed, same, plaintext⟩ := before.run
+      refine ⟨before.check_eq, ⟨initial, ops, out, used, started, executed, same, ?_⟩, fun _ => open_⟩
+      rw [← plaintext, ByteArray.append_assoc]
+      congr 1
+      exact (extract_split state.incoming (frameLength_le state.incoming)).symm
+    · cases read
+
+/-- A whole frame has at least its header. -/
+theorem nextFrame_size {state : EngineState} {bytes : ByteArray} (h : state.nextFrame.1 = .ok bytes) :
+    bytes = .empty ∨ 4 ≤ bytes.size := by
+  unfold EngineState.nextFrame at h
+  split at h
+  · cases h
+    rcases frameLength_cases state.incoming with zero | whole
+    · left; rw [zero]; exact ByteArray.size_eq_zero_iff.mp (by simp)
+    · right
+      have := frameLength_le state.incoming
+      simp only [ByteArray.size_extract]; omega
+  · cases h
+
+theorem nextFrame_needs_accepted {state : EngineState} (h : state.accepted = false) :
+    state.nextFrame = (.error engineNotAccepted, state) := by
+  simp [EngineState.nextFrame, h]
 
 /-- What is known of one delivery: the certificate whose key its handshake was signed with,
     and the origin tls13-lean derives for its record. -/

@@ -1,3 +1,4 @@
+import LeanS7CommPlus.Lifecycle
 import LeanS7CommPlus.Multi
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
@@ -39,7 +40,7 @@ transport:
     set-clock NS --allow-control       set the clock (nanoseconds since 1970 UTC)
     set-operating-state STOP|RUN --allow-control   change the operating state and wait for it
     subscribe COUNT AREA:LID:LID...    COUNT notifications, "REF=HEX" or "REF=error STATUS"
-                                       per item, then unsubscribe (plain and SessionKey sessions)
+                                       per item, then unsubscribe
     alarms                             the active alarms: a count, then one line per alarm
     subscribe-alarms COUNT             COUNT alarm notifications, then unsubscribe
 
@@ -616,5 +617,70 @@ end Run
 /-- Run a command on an open session and print its output. -/
 def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits) (command : Command) : IO σ :=
   runCommandW (PlcSession.cliOps σ) limits session command
+
+/-- A lost connection, as s7commplus's `S7ConnectionError`: a disconnect or a socket
+    failure, not a timeout. Windows reports a send on a reset socket as an invalid
+    argument carrying an OS code (libuv's ENOTCONN, 4053); the client's own input errors
+    carry code 0. -/
+def connectionLost (error : IO.Error) : Bool :=
+  match error with
+  | .invalidArgument _ code _ => code != 0
+  -- On macOS a reset seen by a receive with a deadline (Std's `Selectable.one`) came back
+  -- as a user error holding the socket error's text (CI run of 2026-12-15).
+  | .userError message => message.startsWith "resource vanished (error code: "
+  | _ =>
+    match classifyClientError error with
+    | .disconnected | .transport => true
+    | _ => false
+
+/-- Run a command; with auto-reconnect a read that finds the connection dropped
+    reconnects and runs once more (`Lifecycle.withAutoReconnect`). `state` is the client a
+    session holds, and `change` changes it: the session itself for the plain client, the one
+    inside TLS for the TLS client. -/
+def runWithAutoReconnect {σ : Type} [PlcSession σ] (state : σ → Client) (change : σ → (Client → Client) → σ)
+    (session : σ) (limits : BatchLimits) (command : Command) : IO σ := do
+  let op : StateT σ IO (Lifecycle.Outcome Unit) := fun session => do
+    try
+      let session ← runCommand session limits command
+      pure (.ok (), session)
+    catch error =>
+      if (state session).autoReconnect then
+        IO.eprintln s!"auto-reconnect: command failed (connection lost: {connectionLost error}): {error}"
+      pure (if connectionLost error then .dropped (toString error) else .failed (toString error), session)
+  let onDrop (message : String) : StateT σ IO Lifecycle.Recovery := fun session => do
+    let now ← IO.monoMsNow
+    let client := state session
+    let context : Lifecycle.DropContext :=
+      { sameSession := true, hasParameters := client.parameters.isSome || client.tls.isSome,
+        dependents := !client.registry.states.isEmpty || !client.registry.restorable.isEmpty ||
+          !client.alarmIds.isEmpty,
+        sinceLastAttemptMs := client.lastAutoReconnectMs.map (now - ·) }
+    let decision := Lifecycle.recover context
+    IO.eprintln s!"auto-reconnect: {reprStr decision} after: {message}"
+    let attempted (client : Client) : Client := { client with lastAutoReconnectMs := some now }
+    match decision with
+    | .rebuild =>
+      let session ← try PlcSession.reconnect (change session attempted)
+        catch error => throw <| IO.userError s!"auto-reconnect failed: {error}"
+      pure (.rebuild, change session attempted)
+    | decision => pure (decision, session)
+  let before := (state session).lastAutoReconnectMs
+  let (outcome, session) ←
+    (Lifecycle.withAutoReconnect (state session).autoReconnect command.retriedOnDrop op onDrop).run session
+  -- A failure of the read run again on the new session says so.
+  let again := if (state session).lastAutoReconnectMs != before then "after auto-reconnect: " else ""
+  match outcome with
+  | .ok () => pure session
+  | .dropped message | .failed message => throw <| IO.userError (again ++ message)
+
+/-- Run commands one after another on the same session, then close it. -/
+def runCommands {σ : Type} [PlcSession σ] (state : σ → Client) (change : σ → (Client → Client) → σ)
+    (close : σ → IO Unit) (session : σ) (limits : BatchLimits) (commands : List Command) : IO Unit := do
+  let mut session := session
+  for command in commands do
+    session ← runWithAutoReconnect state change session limits command
+    (← IO.getStdout).flush
+  -- A PLC that resets the connection after a read leaves nothing to close.
+  try close session catch _ => pure ()
 
 end LeanS7CommPlus.Cli
