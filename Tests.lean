@@ -655,6 +655,12 @@ def testIdentification : IO Unit := do
   check ((decodeImText im2BlockType im2Widths im2).toOption == some [ascii "2026-11-26 12:31"]) "I&M2"
   let (dt, name) ← reply ("000000150d" ++ "504c43322d313530302d563138")
   check (dt == DataType.wstring && name == ascii "PLC2-1500-V18") "module name"
+  -- a CPU 1214C FW V4.7.3 with no project loaded (gijzelaerr/s7commplus-python#352)
+  for (address, hex) in [(im1Address, "0000001400000900000000"), (im2Address, "0000001400000b00000000"),
+      (im3Address, "0000001400000d00000000")] do
+    check ((imRecordOf address (some (← reply hex))) matches .ok none) s!"empty I&M record {address}"
+  check ((imRecordOf im0Address (some (← reply "0000001400000900000000"))) matches .ok (some _)) "an empty I&M0 record is kept"
+  check ((identificationOf (some ByteArray.empty) none none none none) matches .error _) "an empty I&M0 record is an error"
   check ((decodeVariableReply (hexBytes "d7fd90b08089d3ff9c00")) matches .error (.remoteFailure ..)) "refused read"
   -- the clock: 2026-11-30 23:00:00 UTC
   check ((decodeClockReply (hexBytes "00001018ecf4e152536000")).toOption == some 1796079600000000000) "clock"
