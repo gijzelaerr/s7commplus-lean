@@ -1,5 +1,6 @@
 {
   "description": "EXPLORE replies of the PROFINET interface X1's network parameters (relation id 0x4D) that ask for every attribute, reassembled, each starting with its ReturnValue, ExploreId and IntegrityId. The IP addresses are replaced by 192.168.0.1 (PLC) and 192.168.0.254 (router).",
+  "device": {"cpus": ["CPU 1512SP F-1 PN, FW V1.8.4", "CPU 1211C, FW V4.7"], "session": "read-only"},
   "source": "s7commplus tests/test_network.py at release 0.11.0 (gijzelaerr/s7commplus-python#298)",
   "captured_by": "the s7commplus client, read-only, on 2026-12-17",
   "replies": [
