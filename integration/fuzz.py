@@ -64,7 +64,7 @@ from s7commplus.alarm import (
     build_alarm_subscription_request,
     parse_alarm_notification,
 )
-from s7commplus.block_properties import language_tag, parse_block_properties
+from s7commplus.block_properties import _object_attributes, language_tag, parse_block_properties
 from s7commplus.client import (
     _build_area_read_payload,
     _build_area_write_payload,
@@ -107,6 +107,16 @@ from s7commplus.identification import (
     parse_variable_reply,
 )
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_oms_version, extract_session_version_string
+from s7commplus.network import (
+    NETWORK_PARAMETERS_ATTRIBUTE,
+    NETWORK_PARAMETERS_RID,
+    STATION_NAME_ATTRIBUTE,
+    STATION_RID,
+    NetworkParameters,
+    decode_network_parameter_records,
+    encode_network_parameter_records,
+    parse_network_parameters,
+)
 from s7commplus.protocol import DataType, Ids, ProtocolVersion
 from s7commplus.server import _parse_subscription_object
 from s7commplus.subscription import (
@@ -143,6 +153,8 @@ PYTHON = {
     "reflist": lambda data, offset: reference_list(data),
     "alarm": lambda data, offset: alarm(data),
     "cpustate": lambda data, offset: cpu_state(data),
+    "station": lambda data, offset: station(data),
+    "network": lambda data, offset: network(data),
     "blockprops": lambda data, offset: block_properties(data),
     "varreply": lambda data, offset: (lambda r: (f"{r[0]}/{r[1].hex()}", 0))(parse_variable_reply(data, "fuzz")),
     "clock": lambda data, offset: (clock_microseconds(data), 0),
@@ -2108,6 +2120,11 @@ def seeds() -> list[tuple[str, bytes]]:
     captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
     for reply in captured["replies"]:
         out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
+    # The network parameters of a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1211C FW V4.7.
+    captured = json.loads((ROOT / "fixtures" / "s7-1200-1500-network-parameters.json").read_text())
+    for reply in captured["replies"]:
+        out.append(("network", bytes.fromhex(reply["hex"])))
+    out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
     # GetMultiVariables replies, after an item count: return value, value list, error list, then
     # the trailing word. A missing DB answered with an empty value and an error, and a partial
     # error with values (s7commplus #129, #130: CPU 1512SP-1 PN FW V2.9), an array value, a
@@ -2184,6 +2201,63 @@ def mutate(rng: random.Random, data: bytes) -> bytes:
     return bytes(buffer)
 
 
+def station(data: bytes) -> tuple[str, int]:
+    """The station name as parse_station_name reads it since gijzelaerr/s7commplus-python#350: as every
+    other object name. Release 0.11.0 still reads it one byte per character."""
+    _class_id, attributes = _object_attributes(data, STATION_RID)
+    found = attributes.get(STATION_NAME_ATTRIBUTE)
+    if found is None:
+        return "-", 0
+    return decode_object_name(decode_pvalue_to_bytes(data, found[2])[0]).encode().hex(), 0
+
+
+def network(data: bytes) -> tuple[str, int]:
+    p = parse_network_parameters(data)
+    name = "-" if p.device_name is None else p.device_name.encode().hex()
+    return f"{p.ip_address}/{p.subnet_mask}/{p.router}/{name}", 0
+
+
+def explored_object(rid: int, class_id: int, attributes: list[tuple[int, bytes]]) -> bytes:
+    """An EXPLORE reply with one object: ReturnValue, ExploreId and IntegrityId, the object, the trailing word."""
+    out = b"\x00\x00\x00\x00\x40\x0b" + b"\xa1" + struct.pack(">I", rid) + vlq.encode_uint32_vlq(class_id) + b"\x00\x00"
+    for key, value in attributes:
+        out += b"\xa3" + vlq.encode_uint32_vlq(key) + value
+    return out + b"\xa2" + bytes(4)
+
+
+def random_station(rng: random.Random) -> bytes:
+    name = rng.choice(["PLC_1", "Förderband", "", "a", "Station 7", "Größe\0", "机器"])
+    raw = name.encode(rng.choice(["utf-8", "utf-16-be"]))
+    if rng.random() < 0.2:
+        raw = rng.randbytes(rng.randrange(8))
+    named = (STATION_NAME_ATTRIBUTE, bytes([0, DataType.WSTRING]) + vlq.encode_uint32_vlq(len(raw)) + raw)
+    other = (7921, bytes([0, DataType.UDINT]) + vlq.encode_uint32_vlq(rng.randrange(1 << 32)))
+    attributes = rng.choice([[named], [other, named], [named, other], [other]])
+    return explored_object(rng.choice([STATION_RID] * 9 + [0x31]), 2166, attributes)
+
+
+def random_network(rng: random.Random) -> bytes:
+    """Network parameter records in any order: as a PLC sends them, some with a field changed, others unknown."""
+    def address() -> str:
+        return ".".join(str(rng.randrange(256)) for _ in range(4))
+
+    name = rng.choice([None, "", "a", "plc_1", "plc-with-a-name-of-sixteen", "x" * 200])
+    records = encode_network_parameter_records(NetworkParameters(address(), address(), address(), name))
+    assert decode_network_parameter_records(records).device_name == name
+    records += [(key, rng.randbytes(rng.randrange(20))) for key in rng.sample([4098, 4101, 4102, 1], rng.randrange(3))]
+    if rng.random() < 0.4:
+        i = rng.randrange(len(records))
+        records[i] = (records[i][0], mutate(rng, records[i][1]) if records[i][1] else b"\x00")
+    if rng.random() < 0.1:
+        records.pop(rng.randrange(len(records)))
+    rng.shuffle(records)
+    value = bytes([0x40, DataType.BLOB]) + b"".join(
+        vlq.encode_uint32_vlq(key) + b"\x00" + vlq.encode_uint32_vlq(len(record)) + record for key, record in records
+    ) + b"\x00"
+    key = rng.choice([NETWORK_PARAMETERS_ATTRIBUTE] * 9 + [3587])
+    return explored_object(NETWORK_PARAMETERS_RID, 3589, [(key, value)])
+
+
 def python_decode(kind: str, data: bytes) -> str:
     try:
         value, consumed = PYTHON[kind](data, 0)
@@ -2218,6 +2292,8 @@ def main() -> None:
     inputs += interface_inputs(rng, 1000, real_interfaces()[0])
     inputs += [("resolve", random_program(rng)) for _ in range(800)]
     inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
+    inputs += [("station", random_station(rng)) for _ in range(800)]
+    inputs += [("network", random_network(rng)) for _ in range(1500)]
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]

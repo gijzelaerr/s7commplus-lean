@@ -620,6 +620,20 @@ parameter), otherwise the two cycle-load attributes, only when they agree.
 three PLCSIM captures decode as RUN, RUN and STOP, the CLI's `cpu-state` reads it, and
 the differential fuzzer compares it with s7commplus's `get_cpu_state()` reading.
 
+### Station name and network parameters
+
+Module: `LeanS7CommPlus.Network`.
+
+The station name of the CPU object, and the IP address, subnet mask, router and PROFINET
+device name of the interface X1 from the records of attribute 3586.
+`Network.parameters_records`: the records of any parameters read back as them.
+`Network.parametersOf_ok`: whatever is accepted was sent, the addresses in an IP record of
+exactly the known layout, the name in a name record of the known layout, and no name is
+reported only when no name record was sent. `Network.networkParameters_object` and
+`Network.stationName_object` state it for the EXPLORE's object tree. The replies of a CPU
+1512SP F-1 PN FW V1.8.4 and a CPU 1211C FW V4.7
+(`fixtures/s7-1200-1500-network-parameters.json`) decode and seed the differential fuzzer.
+
 ### Block properties
 
 Module: `LeanS7CommPlus.BlockProperties`.

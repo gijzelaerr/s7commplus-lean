@@ -24,6 +24,7 @@ import LeanS7CommPlus.Xml
 import LeanS7CommPlus.Comments
 import LeanS7CommPlus.BlockInterface
 import LeanS7CommPlus.CommentResolution
+import LeanS7CommPlus.Network
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects

@@ -346,6 +346,15 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         # cpu-state: the emulator's theCPUexecUnit carries the operating-state struct (RUN).
         state = cli(port, "cpu-state")
         expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"cpu-state: {state.stdout!r} {state.stderr!r}")
+        # station-name and network-parameters: the emulator's defaults.
+        named = cli(port, "station-name")
+        expect(named.returncode == 0 and named.stdout == "PLC_1\n", f"station-name: {named.stdout!r} {named.stderr!r}")
+        interface = cli(port, "network-parameters")
+        expect(
+            interface.returncode == 0 and interface.stdout.splitlines() == [
+                "address 192.168.0.1", "mask 255.255.255.0", "router 0.0.0.0", "device-name plc_1"],
+            f"network-parameters: {interface.stdout!r} {interface.stderr!r}",
+        )
         # block-properties: DB1 with the emulator's IdentES document, DB7 with texts and without one.
         db1 = cli(port, "block-properties", "0x8A0E0001")
         expect(

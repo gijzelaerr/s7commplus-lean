@@ -54,7 +54,7 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | Frames, fragments, headers | `Frame`, `Fragments`, `Message` | `decodeFrame_canonical`, `decodeFragments_canonical`, `reassemble_bound`, `decodeRequestHeader_canonical` |
 | Reads and writes | `Access`, `Write`, `Batch`, `Multi`, `MultiAssurance` | `decodeReadRequest_canonical`, `decodeWriteRequest_canonical`, `ReadReply.results_spec`, `planRequests_spec`, `readBatch_one_per_item`, `readBatchWith_recorded`, `writeEach_stops` |
 | Notifications and subscriptions | `Notification`, `Alarm`, `Subscription` | `decodeNotification_canonical`, `decodeAlarmNotification_canonical`, `Subscription.decodeReferenceList_canonical` |
-| CPU state, block properties, identification | `CpuState`, `BlockProperties`, `Identification` | `cpuState_run_iff`, `kindOfTypeInfo_global_iff`, `decodeImRecord_canonical` |
+| CPU state, block properties, identification, network parameters | `CpuState`, `BlockProperties`, `Identification`, `Network` | `cpuState_run_iff`, `Network.parametersOf_ok`, `kindOfTypeInfo_global_iff`, `decodeImRecord_canonical` |
 | Session state machines | `Session`, `KeyedSession` | `Session.send_spec`, `Session.receive_spec`, `Session.ready_only_after_setup`, `Session.sendKeyed_spec`, `Keyed.openReply_sound`, `Keyed.finishRenewal_spec` |
 | V3 integrity and IntegrityIds | `Integrity`, `IntegrityId` | `openV3_sealV3`, `openFragments_sound`, `IntegrityCounters.ids_nodup`, `checkReplyIntegrityId_ends` |
 | SHA-256, SHA-1, HMAC | `Fips180`, `Fips180Assurance`, `Sha256` | `Fips180.sha256_eq`, `Fips180.sha1_eq` (the code computes the hashes FIPS 180-4 defines, bit for bit), `Fips180.k256_roots`, `Hmac.sha256_eq` |

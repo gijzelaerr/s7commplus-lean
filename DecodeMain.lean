@@ -646,6 +646,18 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match blockProperties rid items with
       | .ok p => pure (blockPropsText p, 0)
       | .error _ => throw (.invalidField 4 "no such object")
+    | "station" =>
+      match exploreItems data true true with
+      | .ok items => match Network.stationName items with
+        | .ok name => .ok (name.elim "-" (toHex ·.toUTF8), 0)
+        | .error _ => .error (.invalidField 0 "station name")
+      | .error _ => .error (.invalidField 0 "EXPLORE reply")
+    | "network" =>
+      match exploreItems data true true with
+      | .ok items => match Network.networkParameters items with
+        | .ok p => .ok (s!"{p.address.text}/{p.mask.text}/{p.router.text}/{p.deviceName.elim "-" fun n => toHex ⟨n.toArray⟩}", 0)
+        | .error _ => .error (.invalidField 0 "network parameters")
+      | .error _ => .error (.invalidField 0 "EXPLORE reply")
     | "varreply" => (decodeVariableReply data).map fun (datatype, value) =>
       (s!"{datatype.toNat}/{toHex value}", 0)
     | "clock" => (decodeClockReply data).map fun ns => (toString (ns.toNat / 1000), 0)
