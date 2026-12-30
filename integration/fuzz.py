@@ -41,6 +41,7 @@ structs, arrays and DTLs, some with malformed names or values, with `values.asse
 usage: fuzz.py [SEED]
 """
 
+import base64
 import datetime
 import json
 import logging
@@ -53,10 +54,12 @@ import sys
 import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, deque
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
-from s7commplus import typeinfo, vlq
+from s7commplus import typeinfo, values, vlq
 from s7commplus.alarm import (
     _alarm_from_object,
     _alarm_texts,
@@ -71,17 +74,20 @@ from s7commplus.client import (
     S7CommPlusClient,
     _build_area_read_payload,
     _build_area_write_payload,
+    _block_rid,
     _build_read_payload,
     _build_write_payload,
+    _check_block,
     _checked_datablocks,
     _parse_cpu_state,
     _parse_read_response,
     _plan_subscription_groups,
+    _value_tags,
     _wanted_datablocks,
     _write_errors_or_refusal,
 )
 from s7commplus.codec import parse_or_raise_for_return_value
-from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS
+from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS, SymbolCatalog
 from s7commplus.codec import (
     PValueArray,
     decode_header,
@@ -180,6 +186,10 @@ PYTHON = {
     "linecomments": lambda data, offset: (line_comments(data), 0),
     "presets": lambda data, offset: (presets(data), 0),
     "explorexml": lambda data, offset: (explore_xml(data), 0),
+    "identtags": lambda data, offset: (ident_tags(data), 0),
+    "areatags": lambda data, offset: (area_tags(data), 0),
+    "blockreply": lambda data, offset: (block_reply(data), 0),
+    "listedblocks": lambda data, offset: (listed_blocks(data), 0),
     "gcm24": lambda data, offset: (gcm24(data), 0),
     "plcsimblob": lambda data, offset: (plcsim_blob(data), 0),
     "plcsimecho": lambda data, offset: (__import__("s7commplus._handshake", fromlist=["x"])._patch_plcsim_server_session_version(data).hex() or "-", 0),
@@ -192,6 +202,8 @@ PYTHON = {
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
     "tags": lambda data, offset: (program_tags(data), 0),
+    "tagpaths": lambda data, offset: (tag_paths(data), 0),
+    "findblock": lambda data, offset: (find_block(data), 0),
     "wantedblocks": lambda data, offset: (wanted_blocks(data), 0),
     "typewalk": lambda data, offset: (type_walk(data), 0),
     "typeobject": lambda data, offset: (type_object(data), 0),
@@ -216,41 +228,129 @@ IDENTIFICATION_REPLIES = (
 CLOCK_REPLY = "00001018ecf4e152536000"
 
 
+def _program(data: bytes) -> tuple[list[typeinfo.PObject], list[typeinfo.Node], list[str]]:
+    """The type objects, roots and asked names of a small program, as `program_tags` describes them."""
+    reader = _Reader(data)
+    types = []
+    for _ in range(reader.number(1)):
+        relation_id, size = reader.number(4), reader.number(4)
+        type_object = typeinfo.PObject(relation_id=relation_id, attributes={typeinfo.TI_TCOM_SIZE: size.to_bytes(4, "big")})
+        type_object.vartype_list, reader.offset = typeinfo.parse_vartype_list(data, reader.offset)
+        type_object.varname_list, reader.offset = typeinfo.parse_varname_list(data, reader.offset)
+        types.append(type_object)
+    roots = [
+        typeinfo.Node(node_type=typeinfo.NodeType.ROOT, name=reader.text(), access_id=reader.number(4), relation_id=reader.number(4))
+        for _ in range(reader.number(1))
+    ]
+    return types, roots, [reader.text() for _ in range(reader.number(1))]
+
+
+def _refuse_large(tree: typeinfo.SymbolTree, types: list[typeinfo.PObject], limit: int) -> None:
+    """Refuse a program with many tags, and one with an array of structs whose type is not there.
+
+    s7commplus gives an element of such an array twice the array's address, and no CPU has been seen
+    to send one with a readable software datatype.
+    """
+    elements = [element for type_object in types for element in type_object.vartype_list]
+    arrays = [element for element in elements if element.offset_info.is_1dim or element.offset_info.is_mdim]
+    if tree.count() > limit or any(array.offset_info.array_element_count > 1000 for array in arrays):
+        raise ValueError("too many tags to list")
+    listed = {type_object.relation_id for type_object in types if type_object.vartype_list}
+    if any(
+        array.offset_info.has_relation and array.offset_info.relation_id not in listed
+        and typeinfo.is_softdatatype_supported(array.softdatatype)
+        for array in arrays
+    ):
+        raise ValueError("a struct array without its type")
+
+
+def tag_paths(data: bytes) -> str:
+    """What s7commplus gives for each asked name as a path, for the oracle's `tagpaths`."""
+    types, roots, names = _program(data)
+    tree = typeinfo.SymbolTree(roots, types)
+    _refuse_large(tree, types, 1000)
+    one_path = tree._one_path_per_name()
+
+    def hex_names(tags: Iterable[Any]) -> str:
+        return ",".join(tag.name.encode().hex() for tag in tags)
+
+    def attempt(text: Callable[[], str]) -> str:
+        try:
+            return text()
+        except (KeyError, ValueError):
+            return "err"
+
+    def children(name: str) -> str:
+        return ",".join(
+            f"{node.name.encode().hex()}/{node.softdatatype}/"
+            f"{'+'.join(f'{lower}:{count}' for lower, count in node.dimensions)}/{int(node.has_children)}"
+            for node in tree.children(name)
+        )
+
+    def plan(name: str) -> str:
+        if one_path:
+            leaf, tags = _value_tags(SymbolCatalog._from_tree(tree), name)
+            return f"{int(leaf)}:{hex_names(tags)}"
+        # s7commplus refuses a program in which two tags share a name; Lean refuses only those names
+        named = [tag for tag in tree.iter_leaves() if tag.name == name]
+        tags = named or inside(name)
+        if len(named) > 1 or not tags:
+            raise KeyError(name)
+        return f"{int(bool(named))}:{hex_names(tags)}"
+
+    def inside(name: str) -> list[Any]:
+        found = [tag for tag in tree.iter_leaves() if values._is_member(name, tag.name)]
+        if one_path and [tag.name for tag in tree._iter_inside(name)] != [tag.name for tag in found]:
+            raise AssertionError(f"_iter_inside({name!r}) misses tags")
+        return found
+
+    return ";".join(
+        "|".join([
+            hex_names(inside(name)), attempt(lambda: children(name)), attempt(lambda: str(tree.count(name))),
+            attempt(lambda: hex_names(tree.iter_leaves(name))), attempt(lambda: plan(name)),
+        ])
+        for name in names
+    )
+
+
+def find_block(data: bytes) -> str:
+    """The relation id s7commplus `block_properties()` looks up, for the oracle's `findblock`."""
+    reader = _Reader(data)
+    objects = [
+        ProgramObject(rid=reader.number(4), class_id=reader.number(4), name=reader.text(), block_number=reader.number(4) or None)
+        for _ in range(reader.number(1))
+    ]
+    block_type = ("DB", "FB", "FC", "OB")[min(reader.number(1), 3)]
+    block: str | int = reader.text() if reader.number(1) == 0 else reader.number(4)
+    reader.finish()
+    _check_block(block, block_type)
+    return str(_block_rid(block, block_type, objects))
+
+
+def random_find_block(rng: random.Random) -> bytes:
+    """Program objects of every class, and a block that mostly is among them."""
+    long_text = lambda text: len(text.encode()).to_bytes(2, "big") + text.encode()  # noqa: E731
+    objects = [
+        (rng.choice([0x8A0E0000, 0x8A0E0000, 0x8A120000, 0x8A200000]) + n, rng.choice([2574, 4600, 2578, 2578, 2579, 2640, 2647, 9]),
+         rng.choice([f"B{n}", "Motor", "ö"]), rng.choice([n, n, 7, 0]))
+        for n in rng.sample(range(1, 40), rng.randint(0, 8))
+    ]
+    spec = bytes([len(objects)])
+    for rid, class_id, name, number in objects:
+        spec += rid.to_bytes(4, "big") + class_id.to_bytes(4, "big") + long_text(name) + number.to_bytes(4, "big")
+    chosen = rng.choice(objects) if objects and rng.random() < 0.9 else (0, 2578, "Pump", rng.choice([0, 7, 65535, 65536]))
+    kinds = {2574: 0, 4600: 0, 2578: 1, 2579: 2, 2640: 3, 2647: 3}
+    spec += bytes([kinds.get(chosen[1], 1) if rng.random() < 0.9 else rng.randrange(4)])
+    return spec + (b"\0" + long_text(chosen[2]) if rng.random() < 0.5 else b"\1" + chosen[3].to_bytes(4, "big"))
+
+
 def program_tags(data: bytes) -> str:
     """Every tag of a small program, how many there are, whether each name has one path, and the tags some names find.
 
     The type objects (relation id, size in standard access, vartype and varname list), the roots
     (name, access area, type-info id) and the names follow each other, each behind its count.
     """
-    offset = 0
-
-    def number(size: int) -> int:
-        nonlocal offset
-        offset += size
-        if offset > len(data):
-            raise ValueError("truncated")
-        return int.from_bytes(data[offset - size : offset], "big")
-
-    def text() -> str:
-        nonlocal offset
-        size = number(2)
-        offset += size
-        if offset > len(data):
-            raise ValueError("truncated")
-        return data[offset - size : offset].decode()
-
-    types = []
-    for _ in range(number(1)):
-        relation_id, size = number(4), number(4)
-        type_object = typeinfo.PObject(relation_id=relation_id, attributes={typeinfo.TI_TCOM_SIZE: size.to_bytes(4, "big")})
-        type_object.vartype_list, offset = typeinfo.parse_vartype_list(data, offset)
-        type_object.varname_list, offset = typeinfo.parse_varname_list(data, offset)
-        types.append(type_object)
-    roots = [
-        typeinfo.Node(node_type=typeinfo.NodeType.ROOT, name=text(), access_id=number(4), relation_id=number(4))
-        for _ in range(number(1))
-    ]
-    names = [text() for _ in range(number(1))]
+    types, roots, names = _program(data)
 
     def shown(tag: typeinfo.VarInfo) -> str:
         dimensions = ",".join(f"{lower}+{count}" for lower, count in tag.array_dimensions)
@@ -266,19 +366,7 @@ def program_tags(data: bytes) -> str:
             return "none"
 
     tree = typeinfo.SymbolTree(roots, types)
-    elements = [element for type_object in types for element in type_object.vartype_list]
-    arrays = [element for element in elements if element.offset_info.is_1dim or element.offset_info.is_mdim]
-    if tree.count() > 5000 or any(array.offset_info.array_element_count > 1000 for array in arrays):
-        raise ValueError("too many tags to list")
-    # An array of structs whose type is not there is refused: s7commplus gives such an element twice the
-    # array's address, and no CPU has been seen to send one with a readable software datatype.
-    listed = {type_object.relation_id for type_object in types if type_object.vartype_list}
-    if any(
-        array.offset_info.has_relation and array.offset_info.relation_id not in listed
-        and typeinfo.is_softdatatype_supported(array.softdatatype)
-        for array in arrays
-    ):
-        raise ValueError("a struct array without its type")
+    _refuse_large(tree, types, 5000)
     typeinfo.build_tree(roots, types)
     tags = [shown(tag) for tag in typeinfo.build_flat_list(roots)]
     for root in roots:
@@ -696,6 +784,155 @@ def random_explore_xml(rng: random.Random) -> bytes:
         parts.append(stream)
         parts.append(bytes(rng.randrange(256) for _ in range(rng.randrange(6))))
     return struct.pack(">H", len(dictionary)) + dictionary + b"".join(parts)
+
+
+def _area_tags_text(tags: list) -> str:
+    return "[" + ",".join(":".join([
+        t.name.encode().hex(), t.data_type.encode().hex(), t.address.encode().hex(), str(t.lid), str(t.byte_offset),
+        "-" if t.bit_offset is None else str(t.bit_offset)]) for t in tags) + "]"
+
+
+def ident_tags(data: bytes) -> str:
+    """The tags of an <IdentContainer> document, read by s7commplus parse_ident_container."""
+    from s7commplus.tag_browser import parse_ident_container
+
+    return _area_tags_text(parse_ident_container(data.decode()))
+
+
+def _with_dictionary(data: bytes, read):
+    """A dictionary length, the dictionary and a reply, read by `read` with only that dictionary known."""
+    from s7commplus import blob_decompressor
+
+    (size,) = struct.unpack_from(">H", data)
+    if 2 + size > len(data):
+        raise ValueError("dictionary length")
+    dictionary, reply = data[2 : 2 + size], data[2 + size :]
+    saved = blob_decompressor.ZLIB_DICTIONARIES
+    blob_decompressor.ZLIB_DICTIONARIES = {zlib.adler32(dictionary): dictionary} if dictionary else {}
+    try:
+        return read(reply)
+    finally:
+        blob_decompressor.ZLIB_DICTIONARIES = saved
+
+
+def area_tags(data: bytes) -> str:
+    """A process area's EXPLORE reply, read by s7commplus tags_from_explore."""
+    from s7commplus.tag_browser import tags_from_explore
+
+    return _area_tags_text(_with_dictionary(data, tags_from_explore))
+
+
+def block_reply(data: bytes) -> str:
+    """A block's EXPLORE reply, read by s7commplus BlockInterface.from_explore."""
+    from s7commplus.block_interface import BlockInterface
+
+    return interface_text(_with_dictionary(data, BlockInterface.from_explore))
+
+
+def listed_blocks(data: bytes) -> str:
+    """The program's EXPLORE reply, read by s7commplus datablocks_from_explore."""
+    from s7commplus.tag_browser import datablocks_from_explore
+
+    return "[" + ",".join(f"{b.name.encode().hex()}:{b.number}:{b.rid}" for b in datablocks_from_explore(data)) + "]"
+
+
+IDENT_VALUES = ["0", "3", "102", "-1", " 7 ", "1_0", "x", "", "+5"]
+# The M area of an S7-1200 G2 FW V4.1 from its zlib header on (s7commplus tests/test_tag_browser.py).
+G2_M_AREA = (
+    "eH3Om4Ibs7GvyM1RKEstKs7MzwNmJj1gMZCal5yfkpmXbqtUWpKma6Fkb2eDrgs5AHJTi7JTi2hVgOG"
+    "MSCNiii8sgQEPChQ/lABjMQloHHZPGBqi+QKokhJfIBdfBkguBzuAHKeXg1MAVqejlWCgtEI1pxthL3t"
+    "JcnoKHrejFWEuVHW8CfEZCE+aAaZnHI43o1XKN1BC84kFyWkfvRgAACgQWbajk3JAFAIAOJgAAAJ4fe"
+    "JynqGzsa/IzVEoSy0qBgoAvatnoKSQmpecn5KZl26rVFqSpmuhZI/NBiLNBwAy/SHEAKKiogAAAAA="
+)
+
+
+def random_ident_container(rng: random.Random) -> str:
+    """An <IdentContainer> whose tags have an address in any area and width, or miss parts of it."""
+    def attrs(**values: str) -> str:
+        return "".join(f' {k}="{v}"' for k, v in values.items() if rng.randrange(12))
+
+    def number() -> str:
+        return rng.choice(IDENT_VALUES) if rng.randrange(8) == 0 else str(rng.randrange(9000))
+
+    idents = []
+    for i in range(rng.randrange(6)):
+        width = rng.choice(["Bit", "Bit", "Byte", "Word", "DWord", "LWord", "Array"])
+        simple = f"<SimpleAccess{attrs(ByteNumber=number(), Width=width, Range=rng.choice(['Input', 'Output', 'Memory', 'Timer']))}"
+        if width == "Bit" or rng.randrange(8) == 0:
+            simple += f' BitNumber="{rng.randrange(8) if rng.randrange(8) else rng.choice(IDENT_VALUES)}"'
+        access = rng.choice(["", "<Access/>", f"<Access>{simple}/>{simple}/></Access>", *[f"<Access>{simple} /></Access>"] * 6])
+        kind = rng.choice(["", "<SimpleType/>", *[f"<SimpleType>{rng.choice(['Bool', 'Byte', 'Word', 'DWord'])}</SimpleType>"] * 6])
+        idents.append(f"<{'Ident' if rng.randrange(12) else 'Other'}{attrs(Name=f't\u00e4g_{i}', LID=number())}>{kind}{access}</Ident>")
+    text = "<IdentContainer>" + "".join(idents).replace("<Other", "<Ident") + "</IdentContainer>"
+    return mutate_xml(rng, text) if rng.randrange(6) == 0 else text
+
+
+def _around(rng: random.Random, streams: list[bytes]) -> bytes:
+    """Streams with object bytes around them, some streams cut short or with a wrong byte."""
+    out = bytes(rng.randrange(256) for _ in range(rng.randrange(12)))
+    for stream in streams:
+        fault = rng.randrange(10)
+        if fault == 0:
+            stream = stream[: rng.randrange(len(stream) + 1)]
+        elif fault == 1:
+            position = rng.randrange(len(stream))
+            stream = stream[:position] + bytes([rng.randrange(256)]) + stream[position + 1 :]
+        out += stream + bytes(rng.randrange(256) for _ in range(rng.randrange(6)))
+    return out
+
+
+def random_dictionary_reply(rng: random.Random) -> tuple[str, bytes]:
+    """The reply of a process area (areatags) or a block (blockreply): streams of several dictionaries,
+    and the one dictionary that is known. The dictionaries are s7commplus's, loaded at run time
+    (LGPL-3.0), so these inputs are not in the corpus."""
+    from s7commplus.zlib_dicts import ZLIB_DICT_IDENTITIES, ZLIB_DICTIONARIES
+
+    dictionaries = {p.kind: ZLIB_DICTIONARIES[a] for a, p in ZLIB_DICT_IDENTITIES.items()}
+    kind, wanted = rng.choice([("areatags", ["IntfDescTag"]), ("blockreply", ["DebugInfo IntfDesc", "IntfDesc"])])
+    streams = []
+    for _ in range(rng.randrange(4)):
+        stream_kind = rng.choice([*wanted, *wanted, "LineComm"])
+        text = random_ident_container(rng) if kind == "areatags" else random_interface(rng)
+        streams.append(_zlib_stream(text.encode(), dictionaries[stream_kind]))
+    known = rng.choice([*[dictionaries[rng.choice(wanted)]] * 6, b"", dictionaries["LineComm"]])
+    return kind, struct.pack(">H", len(known)) + known + _around(rng, streams)
+
+
+def random_block_list(rng: random.Random) -> bytes:
+    """A program's EXPLORE reply: a PlcContentInfo document in a standard zlib stream of any level."""
+    entities = []
+    for i in range(rng.randrange(6)):
+        def number() -> str:
+            return rng.choice(IDENT_VALUES) if rng.randrange(8) == 0 else str(rng.randrange(1 << 32))
+        parts = [f' {k}="{v}"' for k, v in (
+            ("Name", f"DB_{i}"), ("Number", number()), ("Type", rng.choice(["DB", "DB", "FB", "OB"]))) if rng.randrange(12)]
+        header = "<Header" + "".join(parts) + "/>"
+        rid = f' Rid="{number()}"' if rng.randrange(12) else ""
+        entity = f'<Entity Id="{rng.choice(["Block", "Block", "Block", "Tag"])}"{rid}>'
+        entity += rng.choice([header, header, header, header + header, "", "<Other/>" + header])
+        if rng.randrange(5) == 0 and entities:
+            entity += entities.pop()
+        entities.append(entity + "</Entity>")
+    text = "<PlcContentInfo>" + "".join(entities) + "</PlcContentInfo>"
+    if rng.randrange(6) == 0:
+        text = mutate_xml(rng, text)
+    streams = [zlib.compress(text.encode(), rng.choice([0, 1, 5, 6, 9]))]
+    return _around(rng, streams * rng.choice([0, 1, 1, 1, 1, 2]))
+
+
+def check_area_tags() -> None:
+    """The tags in the captured M area of an S7-1200 G2 FW V4.1, read by the Lean oracle and by
+    tags_from_explore. They must be equal."""
+    from s7commplus.zlib_dicts import ZLIB_DICTIONARIES
+
+    dictionary = ZLIB_DICTIONARIES[0xCE9B821B]
+    data = struct.pack(">H", len(dictionary)) + dictionary + base64.b64decode(G2_M_AREA)
+    line = subprocess.run([str(ORACLE)], input=f"areatags {data.hex()}\n",
+                          capture_output=True, text=True, encoding="utf-8", check=True, timeout=300).stdout.strip()
+    expected = python_decode("areatags", data)
+    if line != expected or "%MW102".encode().hex() not in line:
+        raise SystemExit(f"captured M area: {line} instead of {expected}")
+    print("the captured M area of an S7-1200 G2 read, 0 differ")
 
 
 def gcm24(data: bytes) -> str:
@@ -2514,6 +2751,8 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("identes", random_ident_es(random.Random(k))))
         out.append(("programobjects", random_program_objects(random.Random(k))))
         out.append(("explorexml", random_explore_xml(random.Random(k))))
+        out.append(("identtags", random_ident_container(random.Random(k)).encode()))
+        out.append(("listedblocks", random_block_list(random.Random(k))))
         out += random_plcsim(random.Random(k))
     # ServerSessionVersion structs: PLCSIM Advanced's elements 315-318 around the PAOM
     # string, a BLOB, an element the walk cannot size, and the terminator.
@@ -2550,6 +2789,8 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("network", bytes.fromhex(reply["hex"])))
     out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
     out += [("tags", random_tag_program(random.Random(k))) for k in range(12)]
+    out += [("tagpaths", random_tag_program(random.Random(k))) for k in range(100, 112)]
+    out += [("findblock", random_find_block(random.Random(k))) for k in range(16)]
     out += [("wantedblocks", random_wanted_blocks(random.Random(k))) for k in range(12)]
     for k in range(12):
         out += random_type_walk(random.Random(k))
@@ -2725,8 +2966,13 @@ def main() -> None:
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
+    inputs += [("identtags", random_ident_container(rng).encode()) for _ in range(1500)]
+    inputs += [("listedblocks", random_block_list(rng)) for _ in range(1500)]
+    inputs += [random_dictionary_reply(rng) for _ in range(2000)]
     inputs += [case for _ in range(60) for case in random_plcsim(rng)]
     inputs += [("tags", random_tag_program(rng)) for _ in range(1500)]
+    inputs += [("tagpaths", random_tag_program(rng)) for _ in range(1500)]
+    inputs += [("findblock", random_find_block(rng)) for _ in range(1500)]
     inputs += [("wantedblocks", random_wanted_blocks(rng)) for _ in range(1500)]
     for _ in range(1500):
         inputs += random_type_walk(rng)
@@ -2774,6 +3020,7 @@ def main() -> None:
     check_preset_streams()
     check_block_details()
     check_real_interfaces()
+    check_area_tags()
 
 
 if __name__ == "__main__":

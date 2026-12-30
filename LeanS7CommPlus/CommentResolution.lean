@@ -258,6 +258,68 @@ theorem dictSet_keys_nodup {α : Type} (d : List (String × α)) (k : String) (v
   have := update_keys_nodup d [(k, v)] h
   simpa [update, dictSet] using this
 
+theorem dictGet_append {α : Type} (d : List (String × α)) (k l : String) (v : α) :
+    dictGet (d ++ [(k, v)]) l = (dictGet d l).or (if k == l then some v else none) := by
+  unfold dictGet
+  rw [List.find?_append]
+  cases d.find? (·.1 == l) <;> by_cases h : k == l <;> simp [h]
+
+theorem any_eq_dictGet {α : Type} (d : List (String × α)) (l : String) :
+    d.any (·.1 == l) = (dictGet d l).isSome := by
+  simp only [dictGet, Option.isSome_map]
+  induction d with
+  | nil => rfl
+  | cons a rest ih => by_cases h : a.1 == l <;> simp [List.find?_cons, h, ih]
+
+theorem firstWins (l : String) : ∀ (texts merged : Texts),
+    dictGet (texts.foldl (fun merged (k, t) => if merged.any (·.1 == k) then merged else merged ++ [(k, t)]) merged) l =
+      (dictGet merged l).or (dictGet texts l)
+  | [], merged => by simp [dictGet]
+  | (k, t) :: rest, merged => by
+    rw [List.foldl_cons, firstWins l rest]
+    have hcons : dictGet ((k, t) :: rest) l = (if k == l then some t else none).or (dictGet rest l) := by
+      by_cases h : k == l <;> simp [dictGet, h]
+    rw [hcons]
+    simp only [any_eq_dictGet]
+    split
+    · rename_i h
+      by_cases hk : k == l
+      · rw [beq_iff_eq] at hk
+        subst hk
+        obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp h
+        simp [hv]
+      · simp [hk]
+    · rw [dictGet_append, Option.or_assoc]
+
+/-- **The nearest comment wins**: the text of a name in a language is that of the first name
+    `find` falls back to (`candidates`: the fewest indexes dropped first) that has one in it. -/
+theorem find_language (r : Resolved) (name language : String) :
+    r.find name (some language) =
+      (r.candidates name).findSome? fun candidate => dictGet ((dictGet r.entries candidate).getD []) language := by
+  have key : ∀ (candidates : List String) (merged : Texts),
+      dictGet (candidates.foldl (fun merged candidate =>
+        ((dictGet r.entries candidate).getD []).foldl (fun merged (l, t) =>
+          if merged.any (·.1 == l) then merged else merged ++ [(l, t)]) merged) merged) language =
+      (dictGet merged language).or
+        (candidates.findSome? fun candidate => dictGet ((dictGet r.entries candidate).getD []) language) := by
+    intro candidates
+    induction candidates with
+    | nil => simp
+    | cons c rest ih =>
+      intro merged
+      rw [List.foldl_cons, ih, firstWins, List.findSome?_cons, Option.or_assoc]
+      cases dictGet ((dictGet r.entries c).getD []) language <;> simp
+  simp only [Resolved.find, Resolved.textsOf, key]
+  simp [dictGet]
+
+/-- Without a language, the text is in the first language of the program that the name, or a
+    name it falls back to, has a text in. -/
+theorem find_default (r : Resolved) (name text : String) (h : r.find name = some text) :
+    ∃ language ∈ r.languages, r.find name (some language) = some text := by
+  simp only [Resolved.find, Option.bind_eq_some_iff] at h
+  obtain ⟨language, hl, ht⟩ := h
+  exact ⟨language, List.mem_of_find?_eq_some hl, ht⟩
+
 theorem splitIndexes_example :
     splitIndexes "DB.m[1].s[2,3]" = ("DB.m.s", [(4, "[1]"), (6, "[2,3]")]) := by decide
 

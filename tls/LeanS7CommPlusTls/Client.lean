@@ -32,6 +32,8 @@ structure TlsParameters where
   check : CertificateCheck
   password : Option String
   user : String
+  /-- The ServerSession.Role asked for (s7commplus `session_role`). -/
+  role : Option UInt32 := none
 
 structure TlsClient where
   /-- The session, its subscriptions and its connection. -/
@@ -100,11 +102,11 @@ def TlsClient.authenticate (client : TlsClient) (password : String) (user : Stri
     (`TlsClient.authenticate`). The connection is closed if any of that fails. -/
 def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
     (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "")
-    (peer : PeerProfile := .controller) :
+    (peer : PeerProfile := .controller) (role : Option UInt32 := none) :
     IO (TlsClient × String × Option LegitimationReport) := do
   let connection ← connectTransport host port timeoutMs
   try
-    let plain : Client := { connection, session := Session.initial, timeoutMs }
+    let plain : Client := { connection, session := { Session.initial with role }, timeoutMs }
     let (plain, _) ← plain.step .initSsl
     let engine ← Engine.new "" check
     let (opened, omsSecret) ← openW (ioWire connection engine timeoutMs) plain.session
@@ -112,7 +114,7 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
       client := { connection, timeoutMs, peer, session := opened.session, tls := some opened.counters,
                   createReply := some opened.createReply }
       engine, omsSecret, protectionLevel := opened.protectionLevel
-      parameters := { host, port, check, password, user } }
+      parameters := { host, port, check, password, user, role } }
     let description ← engine.run fun state => (state.description, state)
     match password with
     | none => pure (client, description, none)
@@ -130,7 +132,7 @@ def TlsClient.reconnect (client : TlsClient) : IO TlsClient := do
   let parameters := client.parameters
   try Transport.disconnect client.client.connection client.client.timeoutMs catch _ => pure ()
   let (fresh, _, _) ← TlsClient.connect parameters.host parameters.port parameters.check client.client.timeoutMs
-    parameters.password parameters.user client.client.peer
+    parameters.password parameters.user client.client.peer parameters.role
   pure { fresh with client := client.client.carryOver fresh.client }
 
 /-- Create a data subscription to these items: its object id. -/

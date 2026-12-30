@@ -676,6 +676,19 @@ instance : LeafNumber TagValue.Scalar where
   ofNat := .nat
   number_ofNat _ := rfl
 
+/-- A leaf's value: that of its type or, when its bytes hold none, the bytes themselves. -/
+inductive LeafValue where
+  | value (value : TagValue.Scalar)
+  | raw (bytes : List UInt8)
+  deriving DecidableEq, Repr
+
+instance : LeafNumber LeafValue where
+  number
+    | .value value => number value
+    | .raw _ => none
+  ofNat n := .value (.nat n)
+  number_ofNat _ := rfl
+
 /-- A leaf tag as the catalog lists it. -/
 structure LeafTag where
   name : String
@@ -683,28 +696,33 @@ structure LeafTag where
   /-- The declared length of a STRING or WSTRING. -/
   stringLength : Nat
 
-/-- The leaves' values from their raw bytes. -/
-def decodeLeaves (tags : List LeafTag) (raws : List (List UInt8)) : Option (List (String × TagValue.Scalar)) :=
-  (tags.zip raws).mapM fun (tag, raw) => (TagValues.decodeTagValue tag.softdatatype raw).map (tag.name, ·)
+/-- The value of a leaf's raw bytes (`SymbolicTag.decode_value`). -/
+def LeafTag.decode (tag : LeafTag) (raw : List UInt8) : LeafValue :=
+  match TagValues.decodeTagValue tag.softdatatype raw with
+  | some value => .value value
+  | none => .raw raw
 
-/-- The value `read_value` gives for a struct or array; `none` also where a leaf's bytes hold no
-    value of its type, which s7commplus leaves in the result as bytes. -/
-def readStructure (pre : String) (tags : List LeafTag) (raws : List (List UInt8)) : Option (Tree TagValue.Scalar) :=
-  if tags.length = raws.length then (decodeLeaves tags raws).bind (assemble pre) else none
+/-- The leaves' values from their raw bytes. -/
+def decodeLeaves (tags : List LeafTag) (raws : List (List UInt8)) : List (String × LeafValue) :=
+  (tags.zip raws).map fun (tag, raw) => (tag.name, tag.decode raw)
+
+/-- The value `read_value` gives for a struct or array. -/
+def readStructure (pre : String) (tags : List LeafTag) (raws : List (List UInt8)) : Option (Tree LeafValue) :=
+  if tags.length = raws.length then assemble pre (decodeLeaves tags raws) else none
 
 /-- The raw bytes of one leaf's part of a value. -/
-def encodeLeaf (tag : LeafTag) : Tree TagValue.Scalar → Option (List UInt8)
-  | .leaf value => TagValues.encodeTagValue tag.softdatatype tag.stringLength value
+def encodeLeaf (tag : LeafTag) : Tree LeafValue → Option (List UInt8)
+  | .leaf (.value value) => TagValues.encodeTagValue tag.softdatatype tag.stringLength value
   | _ => none
 
+/-- The raw bytes of the parts of a value, each for the leaf it is named after. -/
+def encodeParts (tags : List LeafTag) (parts : List (String × Tree LeafValue)) : Option (List (String × List UInt8)) :=
+  parts.mapM fun (name, part) => (tags.find? (·.name = name)).bind fun tag => (encodeLeaf tag part).map (name, ·)
+
 /-- The tags and raw bytes `write_value` sends for a struct or array; `none` where it raises. -/
-def writeStructure (pre : String) (tags : List LeafTag) (tree : Tree TagValue.Scalar) :
-    Option (List (String × List UInt8)) := do
-  let parts ← split pre tree (tags.map (·.name))
-  if parts.isEmpty then none
-  else parts.mapM fun (name, part) => do
-    let tag ← tags.find? (·.name = name)
-    (encodeLeaf tag part).map (name, ·)
+def writeStructure (pre : String) (tags : List LeafTag) (tree : Tree LeafValue) :
+    Option (List (String × List UInt8)) :=
+  (split pre tree (tags.map (·.name))).bind fun parts => if parts.isEmpty then none else encodeParts tags parts
 
 theorem find_tag {tag : LeafTag} : ∀ {tags : List LeafTag}, (tags.map (·.name)).Nodup → tag ∈ tags →
     tags.find? (·.name = tag.name) = some tag
@@ -716,62 +734,81 @@ theorem find_tag {tag : LeafTag} : ∀ {tags : List LeafTag}, (tags.map (·.name
     · have : t.name ≠ tag.name := fun he => hn.1 _ e he.symm
       simp [this, find_tag hn.2 e]
 
+theorem encodeParts_names {tags : List LeafTag} : ∀ {parts : List (String × Tree LeafValue)}
+    {out : List (String × List UInt8)}, encodeParts tags parts = some out → out.map (·.1) = parts.map (·.1)
+  | [], out, h => by simp [encodeParts] at h; subst h; rfl
+  | part :: rest, out, h => by
+    simp only [encodeParts, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Option.map_eq_some_iff] at h
+    obtain ⟨_, ⟨_, -, _, -, rfl⟩, _, hmore, rfl⟩ := h
+    simp [encodeParts_names (tags := tags) hmore]
+
+/-- Only leaves of the struct are written, each at most once and in the catalog's order. -/
+theorem writeStructure_sublist {pre : String} {tags : List LeafTag} {tree : Tree LeafValue}
+    {out : List (String × List UInt8)} (h : writeStructure pre tags tree = some out) :
+    (out.map (·.1)).Sublist (tags.map (·.name)) := by
+  simp only [writeStructure, Option.bind_eq_some_iff] at h
+  obtain ⟨parts, hs, h⟩ := h
+  split at h
+  · cases h
+  · rw [encodeParts_names h]
+    exact split_sublist pre tree _ parts hs
+
 theorem reencode_leaves (all : List LeafTag) (hall : (all.map (·.name)).Nodup) :
-    ∀ (tags : List LeafTag) (raws : List (List UInt8)) (leaves : List (String × TagValue.Scalar)),
-    (∀ tag ∈ tags, tag ∈ all) → tags.length = raws.length → decodeLeaves tags raws = some leaves →
-    (∀ tag raw value, (tag, raw) ∈ tags.zip raws → TagValues.decodeTagValue tag.softdatatype raw = some value →
-      ∃ raw', TagValues.encodeTagValue tag.softdatatype tag.stringLength value = some raw') →
-    leaves.map (·.1) = tags.map (·.name) ∧ ∃ raws', tags.length = raws'.length ∧
-      decodeLeaves tags raws' = some leaves ∧
-      ((leaves.map fun leaf => (leaf.1, Tree.leaf leaf.2)).mapM fun (name, part) => do
-        let tag ← all.find? (·.name = name)
-        (encodeLeaf tag part).map (name, ·)) = some ((tags.map (·.name)).zip raws')
-  | [], raws, leaves, _, _, h, _ => by
-    simp [decodeLeaves] at h; subst h; exact ⟨rfl, [], rfl, rfl, rfl⟩
-  | _ :: _, [], _, _, hl, _, _ => by simp at hl
-  | tag :: tags, raw :: raws, leaves, hin, hl, h, hfits => by
-    simp only [decodeLeaves, List.zip_cons_cons, List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.pure_def, Option.some.injEq, Option.map_eq_some_iff] at h
-    obtain ⟨leaf, ⟨value, hvalue, rfl⟩, more, hmore, rfl⟩ := h
-    obtain ⟨hnames, raws', hl', hd, hw⟩ := reencode_leaves all hall tags raws more
-      (fun t ht => hin t (List.mem_cons_of_mem _ ht)) (by simpa using hl) hmore
-      (fun t r v hm => hfits t r v (List.mem_cons_of_mem _ hm))
-    obtain ⟨raw', hraw'⟩ := hfits tag raw value (by simp) hvalue
+    ∀ (tags : List LeafTag) (raws : List (List UInt8)),
+    (∀ tag ∈ tags, tag ∈ all) → tags.length = raws.length →
+    (∀ tag raw, (tag, raw) ∈ tags.zip raws → ∃ value raw',
+      TagValues.decodeTagValue tag.softdatatype raw = some value ∧
+      TagValues.encodeTagValue tag.softdatatype tag.stringLength value = some raw') →
+    (decodeLeaves tags raws).map (·.1) = tags.map (·.name) ∧ ∃ raws', tags.length = raws'.length ∧
+      decodeLeaves tags raws' = decodeLeaves tags raws ∧
+      encodeParts all ((decodeLeaves tags raws).map fun leaf => (leaf.1, Tree.leaf leaf.2)) =
+        some ((tags.map (·.name)).zip raws')
+  | [], raws, _, _, _ => ⟨rfl, [], rfl, rfl, rfl⟩
+  | _ :: _, [], _, hl, _ => by simp at hl
+  | tag :: tags, raw :: raws, hin, hl, hfits => by
+    obtain ⟨hnames, raws', hl', hd, hw⟩ := reencode_leaves all hall tags raws
+      (fun t ht => hin t (List.mem_cons_of_mem _ ht)) (by simpa using hl)
+      (fun t r hm => hfits t r (List.mem_cons_of_mem _ hm))
+    obtain ⟨value, raw', hvalue, hraw'⟩ := hfits tag raw (by simp)
     have hback := TagValues.encode_decode _ _ _ _ hraw'
-    refine ⟨by simp [hnames], raw' :: raws', by simp [hl'], ?_, ?_⟩
+    have hv : tag.decode raw = .value value := by simp [LeafTag.decode, hvalue]
+    have hv' : tag.decode raw' = .value value := by simp [LeafTag.decode, hback]
+    refine ⟨?_, raw' :: raws', by simp [hl'], ?_, ?_⟩
+    · simp only [decodeLeaves] at hnames
+      simp [decodeLeaves, hnames]
     · simp only [decodeLeaves] at hd
-      simp [decodeLeaves, List.mapM_cons, hback, hd]
+      simp [decodeLeaves, hd, hv, hv']
     · have ht := find_tag hall (hin tag (by simp))
-      rw [List.map_cons, List.mapM_cons, hw]
-      simp [ht, encodeLeaf, hraw']
+      simp only [encodeParts, decodeLeaves] at hw
+      simp only [encodeParts, decodeLeaves, List.zip_cons_cons, List.map_cons, List.mapM_cons, hw]
+      simp [ht, encodeLeaf, hv, hraw']
 
 /-- **What was read can be written back.** Writing a struct or array that was read sends every
-    leaf, and reading it again gives the same value. A leaf's value must be one the PLC type
-    takes (`TagValues.decode_reencode`: always, but for a string longer than its declaration). -/
+    leaf, and reading it again gives the same value. Each leaf's bytes must hold a value of its
+    type that the type takes (`TagValues.decode_reencode`: always, but for a string longer than
+    its declaration). -/
 theorem writeStructure_readStructure (pre : String) (tags : List LeafTag) (raws : List (List UInt8))
-    (tree : Tree TagValue.Scalar) (h : readStructure pre tags raws = some tree) (hne : tags ≠ [])
+    (tree : Tree LeafValue) (h : readStructure pre tags raws = some tree) (hne : tags ≠ [])
     (hnames : (tags.map (·.name)).Nodup)
-    (hfits : ∀ tag raw value, (tag, raw) ∈ tags.zip raws → TagValues.decodeTagValue tag.softdatatype raw = some value →
-      ∃ raw', TagValues.encodeTagValue tag.softdatatype tag.stringLength value = some raw')
-    (hexact : ∀ leaves entries, decodeLeaves tags raws = some leaves → leafEntries pre leaves = some entries →
-      DtlsExact entries) :
+    (hfits : ∀ tag raw, (tag, raw) ∈ tags.zip raws → ∃ value raw',
+      TagValues.decodeTagValue tag.softdatatype raw = some value ∧
+      TagValues.encodeTagValue tag.softdatatype tag.stringLength value = some raw')
+    (hexact : ∀ entries, leafEntries pre (decodeLeaves tags raws) = some entries → DtlsExact entries) :
     ∃ raws', writeStructure pre tags tree = some ((tags.map (·.name)).zip raws') ∧
       readStructure pre tags raws' = some tree := by
   unfold readStructure at h
   split at h
   · rename_i hl
-    simp only [Option.bind_eq_some_iff] at h
-    obtain ⟨leaves, hleaves, htree⟩ := h
-    obtain ⟨hn, raws', hl', hd, hw⟩ := reencode_leaves tags hnames tags raws leaves (fun _ h => h) hl hleaves hfits
-    refine ⟨raws', ?_, by simp [readStructure, hl', hd, htree]⟩
-    have hs := split_assemble pre leaves tree htree (hexact leaves · hleaves)
+    obtain ⟨hn, raws', hl', hd, hw⟩ := reencode_leaves tags hnames tags raws (fun _ h => h) hl hfits
+    refine ⟨raws', ?_, by simp [readStructure, hl', hd, h]⟩
+    have hs := split_assemble pre _ tree h hexact
     rw [hn] at hs
-    have hempty : (leaves.map fun leaf => (leaf.1, Tree.leaf leaf.2)).isEmpty = false := by
-      cases leaves with
-      | nil => simp at hn; exact absurd hn.symm (by simpa using hne)
+    have hempty : ((decodeLeaves tags raws).map fun leaf => (leaf.1, Tree.leaf leaf.2)).isEmpty = false := by
+      cases hd : decodeLeaves tags raws with
+      | nil => rw [hd] at hn; exact absurd hn.symm (by simpa using hne)
       | cons _ _ => rfl
-    simp only [writeStructure, hs, Option.bind_eq_bind, Option.bind_some, hempty, Bool.false_eq_true, ite_false]
-    simpa only [Option.bind_eq_bind] using hw
+    simp only [writeStructure, hs, Option.bind_some, hempty, Bool.false_eq_true, ite_false, hw]
   · cases h
 
 /-! ## The text of a path -/

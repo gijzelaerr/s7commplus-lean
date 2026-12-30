@@ -18,11 +18,14 @@ owner's decisions.
   `integration/run.py` and `integration/fuzz.py`. The commands of both CLIs (this one and
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
 - `LeanS7CommPlus/TagValues.lean`: the values in a tag's bytes as s7commplus's `read_value` and
-  `write_value` read and write them; not used by the client.
+  `write_value` read and write them.
 - `LeanS7CommPlus/TagStructures.lean`: how they put the leaves of a struct or array together and
-  take such a value apart (`values.assemble`, `values.split`); not used by the client.
+  take such a value apart (`values.assemble`, `values.split`).
 - `LeanS7CommPlus/TagTree.lean`, `Symbols.lean`: the tags of a program with their addresses, and finding one by
   name; `Browse.lean`: the tags of some data blocks, and noticing a changed program.
+- `LeanS7CommPlus/NamedValues.lean`: reading and writing tags, structs and arrays by name.
+- `LeanS7CommPlus/BlockLookup.lean`: a block by its name or number; `ExploreTags.lean`: the tags, block interface
+  and data blocks in one EXPLORE reply.
 - `LeanS7CommPlus/SubscriptionGroups.lean`: splitting a large subscription over several requests.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.

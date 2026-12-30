@@ -68,17 +68,19 @@ def initSslPayload : ByteArray := uint32BE 0
 def asciiWString (text : String) : Value :=
   .scalar (.wstring text.toUTF8)
 
-/-- The ServerSession object tree the Python client creates. It asks for no
-    ServerSession.Role (299): TIA Portal asks for 1, and a CPU 1214C FW V4.7 was reported to
-    refuse a client with role 1 while TIA Portal is online (gijzelaerr/s7commplus-python#11). -/
-def createObjectItems : List Item :=
+/-- The ServerSession object tree the Python client creates. It asks for a ServerSession.Role
+    (299) only when it is given one (s7commplus `session_role`): TIA Portal asks for 1, and a
+    CPU 1214C FW V4.7 was reported to refuse a client with role 1 while TIA Portal is online
+    (gijzelaerr/s7commplus-python#11). -/
+def createObjectItems (role : Option UInt32 := none) : List Item :=
   [.objectStart ObjectId.getNewRidOnServer ObjectId.classServerSession 0 0 0,
    .attribute AttributeId.objectVariableTypeName (asciiWString "s7commplus"),
    .attribute 289 (asciiWString "1:::6.0::s7commplus"),
    .attribute 296 (asciiWString "s7commplus"),
    .attribute 297 (asciiWString ""),
-   .attribute 298 (asciiWString "s7commplus"),
-   .attribute AttributeId.serverSessionClientRid (.scalar (.rid 0x80c3c901)),
+   .attribute 298 (asciiWString "s7commplus")] ++
+  role.toList.map (fun role => .attribute 299 (.scalar (.udint role))) ++
+  [.attribute AttributeId.serverSessionClientRid (.scalar (.rid 0x80c3c901)),
    .attribute 301 (asciiWString ""),
    .objectStart ObjectId.getNewRidOnServer ObjectId.classSubscriptions 0 0 0,
    .attribute AttributeId.objectVariableTypeName (asciiWString "SubscriptionContainer"),
@@ -87,9 +89,9 @@ def createObjectItems : List Item :=
 
 /-- The CreateObject request payload: the container id, a UDINT 0, a zero word, the
     object tree and a zero word. -/
-def createObjectPayload : ByteArray :=
+def createObjectPayload (role : Option UInt32 := none) : ByteArray :=
   uint32BE ObjectId.serverSessionContainer ++ (PValue.udint 0).encode ++ uint32BE 0 ++
-    encodeItems createObjectItems ++ uint32BE 0
+    encodeItems (createObjectItems role) ++ uint32BE 0
 
 /-- The SetupSession payload: SetMultiVariables on the session object, writing
     `serverSessionVersion` (the bytes of the reply's attribute 306) to attribute 306. -/
@@ -295,6 +297,8 @@ structure Session where
   phase : Phase
   sessionId : UInt32
   sequence : UInt16
+  /-- The ServerSession.Role CreateObject asks for, if any. -/
+  role : Option UInt32 := none
   deriving BEq, Repr
 
 def Session.initial : Session := { phase := .connected, sessionId := 0, sequence := 0 }
@@ -389,7 +393,7 @@ def Session.frameFor (session : Session) (request : Request) : FrameVersion × R
 
 def Request.payload (session : Session) : Request → ByteArray
   | .initSsl => initSslPayload
-  | .createObject => createObjectPayload
+  | .createObject => createObjectPayload session.role
   | .setupSession version => setupSessionPayload session.sessionId version
   | .read request => request.encode none
   | .write request => request.encode none
@@ -508,6 +512,11 @@ theorem Phase.after_spec (request : Request) :
         | .created => .ready
         | .ready => .ready := by
   cases request <;> rfl
+
+/-- CreateObject asks for the role it is given, and for none otherwise. -/
+theorem createObjectItems_role (role : Option UInt32) :
+    findUDInt AttributeId.serverSessionRole (createObjectItems role) = role := by
+  cases role <;> rfl
 
 /-- InitSSL can only be sent before CreateObject. -/
 theorem Session.initSsl_only_before_createObject (session : Session) :
