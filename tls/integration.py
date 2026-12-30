@@ -391,6 +391,12 @@ def symbolic(check: list[str], port: int, server: S7CommPlusServer) -> None:
         "symbols lists DB41's tags with their access sequences",
         symbols,
     )
+    only = cli(check, port, "symbols", "41", options=("--emulator",))
+    expect(
+        only.returncode == 0 and only.stdout.splitlines() == [line for line in lines if line.startswith("DB41.")],
+        "symbols 41 lists the tags of DB41 that symbols lists",
+        only,
+    )
     tag = cli(check, port, "read-tag", "DB41.aBool[0]", options=("--emulator",))
     expect(tag.returncode == 0 and tag.stdout.strip() == "0x01 01", "read-tag DB41.aBool[0]", tag)
     tags = cli(check, port, "read-tags", "DB41.aBool[0]", "DB41.aBool[1]", "DB41.aAfter2d", options=("--emulator", "--max-items", "2"))

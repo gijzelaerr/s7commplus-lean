@@ -1,3 +1,5 @@
+import LeanS7CommPlus.Subscription
+
 /-!
 # Routing data notifications to subscriptions
 
@@ -13,7 +15,7 @@ What a client does with the data notifications of its subscriptions, as s7commpl
   the credits but one, the client must send a new credit limit;
 - `pop` takes the oldest queued notification, `diagnostics` reports the queue and the
   counters, `unregister` deletes a subscription and `clear` forgets every subscription
-  (after a lost session), adding the live ones, with their variables and cycle, to those
+  (after a lost session), adding the live ones, with their items and cycle, to those
   still waiting for `resubscribe` (`Client.resubscribe`); `markRestored` takes the first
   waiting one with that id (ids are per session, so two can share one), `markSpecRestored`
   the one `resubscribe` recreated, and `unregister` of a live id keeps a waiting one.
@@ -57,8 +59,8 @@ structure State where
   missed : Nat := 0
   lastSequence : Option Nat := none
   nextCreditLimit : Int
-  /-- The subscribed variables (access area and LIDs) and the cycle, kept for `resubscribe`. -/
-  variables : List (UInt32 × List UInt32) := []
+  /-- The subscribed items and the cycle, kept for `resubscribe`. -/
+  items : List Subscription.RefItem := []
   cycleMs : Nat := 100
   deriving Repr
 
@@ -70,7 +72,7 @@ structure Spec where
   creditLimit : Int
   creditStep : Nat
   queueSize : Nat
-  variables : List (UInt32 × List UInt32) := []
+  items : List Subscription.RefItem := []
   cycleMs : Nat := 100
   deriving BEq, Repr
 
@@ -128,11 +130,11 @@ def State.accept (state : State) (note : Note) : State × Option Nat :=
 
 /-- `register`: `none` when the queue size is not positive (s7commplus raises). -/
 def Registry.register (registry : Registry) (id changeCounter : Nat) (creditLimit : Int)
-    (creditStep queueSize : Nat) (variables : List (UInt32 × List UInt32) := []) (cycleMs : Nat := 100) :
+    (creditStep queueSize : Nat) (items : List Subscription.RefItem := []) (cycleMs : Nat := 100) :
     Option Registry :=
   if queueSize = 0 then none else
   let fresh : State := { changeCounter, creditLimit, creditStep, queueSize, nextCreditLimit := creditLimit,
-                         variables, cycleMs }
+                         items, cycleMs }
   let taken := registry.orphans.filter fun note => note.subscriptionId == id && note.changeCounter == changeCounter
   let kept := registry.orphans.filter fun note => !(note.subscriptionId == id && note.changeCounter == changeCounter)
   let state := taken.foldl State.enqueue fresh
@@ -155,7 +157,7 @@ def Registry.clear (registry : Registry) : Registry :=
     restorable := registry.restorable ++
       registry.states.map fun (id, state) =>
         { subscriptionId := id, changeCounter := state.changeCounter, creditLimit := state.creditLimit,
-          creditStep := state.creditStep, queueSize := state.queueSize, variables := state.variables,
+          creditStep := state.creditStep, queueSize := state.queueSize, items := state.items,
           cycleMs := state.cycleMs } }
 
 /-- The outcome of routing: whether a subscription took the notification, and the credit

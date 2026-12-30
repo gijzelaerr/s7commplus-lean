@@ -49,6 +49,9 @@ in the Python reference's representation:
   the LID count as a byte and the LIDs as UInt32, all big-endian), as the hex of
   `Subscription.encodeSubscriptionRequest`; `subdel`: an object id (UInt32) and a form byte
   (0 fixed, 1 VLQ), as the hex of `Subscription.encodeDeleteSubscription`.
+- `subgroups`: a request byte limit (UInt32), the frame overhead (a byte), the container and
+  cycle (UInt32 each), the credit limit's bits (UInt16) and a byte-counted item list, reference
+  id 0 for none; the reference ids of each group `Subscription.subscriptionGroups` plans;
 - `dbread`, `dbwrite`, `arearead`, `areawrite`: not decoders but encoder checks, like `subreq`:
   a form byte (0 fixed, 1 VLQ) and the request's items, as the hex of the GetMultiVariables or
   SetMultiVariables payload with no IntegrityId (`ReadRequest.encode`, `WriteRequest.encode`).
@@ -91,6 +94,13 @@ in the Python reference's representation:
   and an Int32, or `01` and a byte that is no number), as the value `values.assemble` gives.
 - `split`: a struct's name, a value (as above, or `02` and a date and time, `03` and a `dict`,
   `04` and a `list`) and the leaf names, as the parts `values.split` gives.
+- `tags`: type objects (a count; relation id, size in standard access, vartype list, varname
+  list), roots (a count; name, access area, type-info id) and names (a count), as the text of
+  every tag, their number, `one` or `many` paths per name, and what each name finds.
+- `wantedblocks`: a data-block list and block names or numbers, as the blocks `wantedBlocks`
+  chooses; `typewalk`: a limit, type objects (as for `tags`) and root ids, as the ids
+  `exploreTypes` asks for and gives, or `whole` when a type is missing; `typeobject`: a type id
+  and an EXPLORE reply, as the type's member types, counts and modification time;
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -258,6 +268,101 @@ def readTree : Nat → Cursor → Except DecodeError (TagStructures.Tree LeanS7.
       let (leaf, c) ← readLeaf kind c
       pure (.leaf leaf, c)
 
+def toHex (data : ByteArray) : String :=
+  String.join (data.toList.map fun byte =>
+    let digits := Nat.toDigits 16 byte.toNat
+    String.ofList (if digits.length == 1 then '0' :: digits else digits))
+
+def strHex (s : String) : String := toHex s.toUTF8
+
+/-- A text behind its 16-bit length. -/
+def readLongText (c : Cursor) : Except DecodeError (String × Cursor) := do
+  let (size, c) ← c.readUInt16BE
+  let (raw, c) ← c.readBytes size.toNat
+  match String.fromUTF8? raw with
+  | some text => pure (text, c)
+  | none => throw (.invalidField c.offset "text")
+
+def tagText (tag : Tag) : String :=
+  s!"{strHex tag.name}/{accessSequence tag.area tag.lids}/{tag.softdatatype}/{tag.optimized}.{tag.optimizedBit}/" ++
+    s!"{tag.standard}.{tag.standardBit}/{tag.symbolCrc}/" ++
+    ",".intercalate (tag.dimensions.map fun (lower, count) => s!"{lower}+{count}") ++ s!"/{tag.stringLength}"
+
+/-- A type object: its id, size, vartype list and varname list. -/
+def readType (c : Cursor) : Except DecodeError (TypeObject × Cursor) := do
+  let (relationId, c) ← c.readUInt32BE
+  let (size, c) ← c.readUInt32BE
+  let (vartypes, c) ← decodeVartypeList c
+  let (varnames, c) ← decodeVarnameList c
+  pure ({ relationId, vartypes := vartypes.elements, varnames := varnames.names, tcomSize := size.toNat }, c)
+
+/-- The data blocks `wantedBlocks` chooses: the listed blocks (access area, name, number) and
+    the wanted ones, each a name (flag 0) or a number (flag 1), both behind a byte count. -/
+def wantedBlocksText (cursor : Cursor) : Except DecodeError String := do
+  let (count, c) ← cursor.readUInt8
+  let (blocks, c) ← readMany (fun c => do
+    let (area, c) ← c.readUInt32BE
+    let (name, c) ← readLongText c
+    let (number, c) ← c.readUInt32BE
+    pure ((area, name, number), c)) count.toNat c
+  let (count, c) ← c.readUInt8
+  let (wanted, c) ← readMany (fun c => do
+    let (flag, c) ← c.readUInt8
+    if flag = 0 then (readLongText c).map fun (name, c) => (BlockName.name name, c)
+    else c.readUInt32BE.map fun (number, c) => (BlockName.number number.toNat, c)) count.toNat c
+  c.finish
+  match wantedBlocks blocks wanted with
+  | .ok chosen => pure (",".intercalate (chosen.map fun (area, _, number) => s!"{area}:{number}"))
+  | .error _ => throw (.invalidField 0 "refused")
+
+/-- The types `exploreTypes` asks for, in order, and what it gives: at most `limit` of them, a
+    type that is not among those listed standing for one the controller does not give. -/
+def typeWalkText (cursor : Cursor) : Except DecodeError String := do
+  let (limit, c) ← cursor.readUInt8
+  let (count, c) ← c.readUInt8
+  let (types, c) ← readMany readType count.toNat c
+  let (count, c) ← c.readUInt8
+  let (roots, c) ← readMany (fun c => c.readUInt32BE) count.toNat c
+  c.finish
+  let fetch (asked : List UInt32) (typeId : UInt32) : Except IO.Error (List UInt32 × Option TypeObject) :=
+    pure (asked ++ [typeId], findType types typeId)
+  let ids (list : List UInt32) := ",".intercalate (list.map toString)
+  match exploreTypes fetch limit.toNat [] roots.reverse [] with
+  | .ok (asked, some found) => pure s!"{ids asked};{ids (found.map (·.relationId))}"
+  | .ok (asked, none) => pure s!"{ids asked};whole"
+  | .error _ => throw (.invalidField 0 "refused")
+
+/-- The type `typeId` in an EXPLORE reply (`typeObjectIn`): its member types, how many members
+    and names, and its modification time (`modifiedIn`). -/
+def typeObjectText (cursor : Cursor) : Except DecodeError String := do
+  let (typeId, c) ← cursor.readUInt32BE
+  match exploreItems (c.data.extract c.offset c.data.size) true true with
+  | .error _ => throw (.invalidField 4 "EXPLORE reply")
+  | .ok items => match typeObjectIn items typeId with
+    | none => throw (.invalidField 4 "no such type")
+    | some type =>
+      pure (",".intercalate (type.memberTypeIds.map toString) ++
+        s!";{type.vartypes.length};{type.varnames.length};" ++ ((modifiedIn items typeId).map toHex).getD "none")
+
+/-- The tags of a small program (`programTags`), how many there are (`countTags`), whether each
+    name has one path (`onePathPerName`), and the tag each asked name finds (`findTag`). -/
+def programTagsText (cursor : Cursor) : Except DecodeError String := do
+  let (count, c) ← cursor.readUInt8
+  let (types, c) ← readMany readType count.toNat c
+  let (count, c) ← c.readUInt8
+  let (roots, c) ← readMany (fun c => do
+    let (name, c) ← readLongText c
+    let (area, c) ← c.readUInt32BE
+    let (typeId, c) ← c.readUInt32BE
+    pure ((name, area, typeId), c)) count.toNat c
+  let (count, c) ← c.readUInt8
+  let (names, _) ← readMany readLongText count.toNat c
+  let large := types.any (·.vartypes.any (·.offsets.extent.count > 1000))
+  if large || countTags types roots > 5000 then throw (.invalidField 0 "too many tags to list")
+  let found := names.map fun name => ((findTag types roots name).map tagText).getD "none"
+  pure (";".intercalate ((programTags types roots).map tagText ++
+    [toString (countTags types roots), if onePathPerName types roots then "one" else "many"] ++ found))
+
 partial def treeText : TagStructures.Tree LeanS7.TagValue.Scalar → String
   | .leaf (.chars bytes) => "x" ++ String.join (bytes.map toString)
   | .leaf value => value.text
@@ -279,11 +384,6 @@ def parseHex (text : String) : Option ByteArray := do
       pure (UInt8.ofNat (h * 16 + l) :: (← go rest))
     | _ => none
   pure (← go text.toList).toByteArray
-
-def toHex (data : ByteArray) : String :=
-  String.join (data.toList.map fun byte =>
-    let digits := Nat.toDigits 16 byte.toNat
-    String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 /-- The bytes `decode_pvalue_to_bytes` returns for a value. -/
 def pythonRaw : PValue → ByteArray
@@ -489,7 +589,6 @@ def readDbWrites : Nat → Cursor → Except DecodeError (List (ItemAddress × V
     let (rest, cursor) ← readDbWrites count cursor
     pure ((ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)) :: rest, cursor)
 
-def strHex (s : String) : String := toHex s.toUTF8
 
 mutual
 /-- An XML element as `(TAG,NAME=VALUE,...,TEXT,CHILDREN,...,TAIL)`, every string as the hex of
@@ -942,6 +1041,18 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       let some raw := (if number < 0 then none else write (.nat number.toNat)) <|> write (.int number)
         | throw (.invalidField 0 "not written")
       pure (toHex (bytes raw.toArray), 0)
+    | "subgroups" => do
+      let (maxRequestBytes, c) ← cursor.readUInt32BE
+      let (overhead, c) ← c.readUInt8
+      let (containerId, c) ← c.readUInt32BE
+      let (cycleMs, c) ← c.readUInt32BE
+      let (creditLimit, c) ← c.readUInt16BE
+      let (count, c) ← c.readUInt8
+      let (items, c) ← readRefItems count.toNat c
+      c.finish
+      match Subscription.subscriptionGroups containerId cycleMs creditLimit maxRequestBytes.toNat overhead.toNat items with
+      | .ok groups => pure (";".intercalate (groups.map fun group => ",".intercalate (group.map (toString ·.referenceId))), 0)
+      | .error _ => throw (.invalidField 0 "refused")
     | "assemble" => do
       let (pre, c) ← readShortText cursor
       let leaves ← readLeaves data.size c
@@ -955,6 +1066,10 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match TagStructures.split pre tree names with
       | some parts => pure (String.join (parts.map fun (name, part) => name ++ "=" ++ treeText part ++ ";") ++ "end", 0)
       | none => throw (.invalidField 0 "refused")
+    | "tags" => do pure (← programTagsText cursor, 0)
+    | "wantedblocks" => do pure (← wantedBlocksText cursor, 0)
+    | "typewalk" => do pure (← typeWalkText cursor, 0)
+    | "typeobject" => do pure (← typeObjectText cursor, 0)
     | "incoming" => do
       let (expected, c) ← cursor.readUInt16BE
       let frame := data.extract c.offset data.size

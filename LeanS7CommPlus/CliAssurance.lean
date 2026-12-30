@@ -65,15 +65,6 @@ theorem leafRoots_withoutControl (ops : SessionOps σ m) :
     simp only [SessionOps.leafRoots, ih]
     rfl
 
-theorem tagRoots_withoutControl (ops : SessionOps σ m) (blocks : List (UInt32 × String × UInt32)) :
-    ops.withoutControl.tagRoots blocks = ops.tagRoots blocks := by
-  funext session roots tags
-  induction tags generalizing session roots with
-  | nil => rfl
-  | cons tag rest ih =>
-    simp only [SessionOps.tagRoots, ih]
-    rfl
-
 theorem receiveNotifications_withoutControl (ops : CliOps σ m) (id : Option UInt32) (flush : Bool) :
     ∀ count, receiveNotificationsW ops.withoutControl id flush count = receiveNotificationsW ops id flush count
   | 0 => rfl
@@ -99,11 +90,18 @@ theorem runCommand_withoutControl {σ : Type} {m : Type → Type} [Monad m] [Mon
   cases command with
   | blockProperties relationId dictionaries => cases dictionaries <;> (simp only [runCommandW, someDictionariesW]; rfl)
   | symbols =>
-    simp only [runCommandW, SessionOps.allLeaves, CliOps.withoutControl, leafRoots_withoutControl]
+    simp only [runCommandW, SessionOps.allTags, CliOps.withoutControl, leafRoots_withoutControl]
+    rfl
+  | symbolsOf blocks =>
+    simp only [runCommandW, SessionOps.tagsOf, CliOps.withoutControl, leafRoots_withoutControl]
     rfl
   | readTags tags =>
     simp only [runCommandW, SessionOps.readTags, SessionOps.resolveTags, SessionOps.resolveTagLeaves,
-      CliOps.withoutControl, tagRoots_withoutControl]
+      CliOps.withoutControl, leafRoots_withoutControl]
+    rfl
+  | readTag tag =>
+    simp only [runCommandW, SessionOps.readTag, SessionOps.resolveTagLeaves,
+      CliOps.withoutControl, leafRoots_withoutControl]
     rfl
   | subscribe count variables =>
     simp only [runCommandW, receiveNotifications_withoutControl]

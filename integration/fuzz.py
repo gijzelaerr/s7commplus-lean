@@ -54,8 +54,9 @@ import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, deque
 from pathlib import Path
+from unittest import mock
 
-from s7commplus import vlq
+from s7commplus import typeinfo, vlq
 from s7commplus.alarm import (
     _alarm_from_object,
     _alarm_texts,
@@ -66,12 +67,17 @@ from s7commplus.alarm import (
 )
 from s7commplus.block_properties import _object_attributes, language_tag, parse_block_properties
 from s7commplus.client import (
+    ProgramObject,
+    S7CommPlusClient,
     _build_area_read_payload,
     _build_area_write_payload,
     _build_read_payload,
     _build_write_payload,
+    _checked_datablocks,
     _parse_cpu_state,
     _parse_read_response,
+    _plan_subscription_groups,
+    _wanted_datablocks,
     _write_errors_or_refusal,
 )
 from s7commplus.codec import parse_or_raise_for_return_value
@@ -185,6 +191,10 @@ PYTHON = {
     "programobjects": lambda data, offset: (program_objects(data), 0),
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
+    "tags": lambda data, offset: (program_tags(data), 0),
+    "wantedblocks": lambda data, offset: (wanted_blocks(data), 0),
+    "typewalk": lambda data, offset: (type_walk(data), 0),
+    "typeobject": lambda data, offset: (type_object(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -204,6 +214,283 @@ IDENTIFICATION_REPLIES = (
     "d7fd90b08089d3ff9c00",
 )
 CLOCK_REPLY = "00001018ecf4e152536000"
+
+
+def program_tags(data: bytes) -> str:
+    """Every tag of a small program, how many there are, whether each name has one path, and the tags some names find.
+
+    The type objects (relation id, size in standard access, vartype and varname list), the roots
+    (name, access area, type-info id) and the names follow each other, each behind its count.
+    """
+    offset = 0
+
+    def number(size: int) -> int:
+        nonlocal offset
+        offset += size
+        if offset > len(data):
+            raise ValueError("truncated")
+        return int.from_bytes(data[offset - size : offset], "big")
+
+    def text() -> str:
+        nonlocal offset
+        size = number(2)
+        offset += size
+        if offset > len(data):
+            raise ValueError("truncated")
+        return data[offset - size : offset].decode()
+
+    types = []
+    for _ in range(number(1)):
+        relation_id, size = number(4), number(4)
+        type_object = typeinfo.PObject(relation_id=relation_id, attributes={typeinfo.TI_TCOM_SIZE: size.to_bytes(4, "big")})
+        type_object.vartype_list, offset = typeinfo.parse_vartype_list(data, offset)
+        type_object.varname_list, offset = typeinfo.parse_varname_list(data, offset)
+        types.append(type_object)
+    roots = [
+        typeinfo.Node(node_type=typeinfo.NodeType.ROOT, name=text(), access_id=number(4), relation_id=number(4))
+        for _ in range(number(1))
+    ]
+    names = [text() for _ in range(number(1))]
+
+    def shown(tag: typeinfo.VarInfo) -> str:
+        dimensions = ",".join(f"{lower}+{count}" for lower, count in tag.array_dimensions)
+        return (
+            f"{tag.name.encode().hex()}/{tag.access_sequence}/{tag.softdatatype}/{tag.opt_address}.{tag.opt_bitoffset}/"
+            f"{tag.nonopt_address}.{tag.nonopt_bitoffset}/{tag.symbol_crc}/{dimensions}/{tag.string_length}"
+        )
+
+    def found(name: str) -> str:
+        try:
+            return shown(tree.resolve(name))
+        except KeyError:
+            return "none"
+
+    tree = typeinfo.SymbolTree(roots, types)
+    elements = [element for type_object in types for element in type_object.vartype_list]
+    arrays = [element for element in elements if element.offset_info.is_1dim or element.offset_info.is_mdim]
+    if tree.count() > 5000 or any(array.offset_info.array_element_count > 1000 for array in arrays):
+        raise ValueError("too many tags to list")
+    # An array of structs whose type is not there is refused: s7commplus gives such an element twice the
+    # array's address, and no CPU has been seen to send one with a readable software datatype.
+    listed = {type_object.relation_id for type_object in types if type_object.vartype_list}
+    if any(
+        array.offset_info.has_relation and array.offset_info.relation_id not in listed
+        and typeinfo.is_softdatatype_supported(array.softdatatype)
+        for array in arrays
+    ):
+        raise ValueError("a struct array without its type")
+    typeinfo.build_tree(roots, types)
+    tags = [shown(tag) for tag in typeinfo.build_flat_list(roots)]
+    for root in roots:
+        root.children.clear()
+    one_path = "one" if tree._one_path_per_name() else "many"
+    return ";".join([*tags, str(tree.count()), one_path, *map(found, names)])
+
+
+def wanted_blocks(data: bytes) -> str:
+    """The blocks s7commplus `browse(datablocks=...)` chooses, for the oracle's `wantedblocks`."""
+    reader = _Reader(data)
+    blocks = [
+        ProgramObject(rid=reader.number(4), class_id=2574, name=reader.text(), block_number=reader.number(4))
+        for _ in range(reader.number(1))
+    ]
+    wanted: list[str | int] = [reader.text() if reader.number(1) == 0 else reader.number(4) for _ in range(reader.number(1))]
+    reader.finish()
+    return ",".join(f"{block.rid}:{block.number}" for block in _wanted_datablocks(blocks, _checked_datablocks(wanted)))
+
+
+def type_walk(data: bytes) -> str:
+    """What s7commplus `_explore_types` asks for and gives, for the oracle's `typewalk`."""
+    reader = _Reader(data)
+    limit = reader.number(1)
+    types: dict[int, typeinfo.PObject] = {}
+    for _ in range(reader.number(1)):
+        type_id = reader.number(4)
+        reader.number(4)
+        type_object = typeinfo.PObject(relation_id=type_id)
+        type_object.vartype_list, reader.offset = typeinfo.parse_vartype_list(data, reader.offset)
+        type_object.varname_list, reader.offset = typeinfo.parse_varname_list(data, reader.offset)
+        types.setdefault(type_id, type_object)
+    roots = [reader.number(4) for _ in range(reader.number(1))]
+    reader.finish()
+    asked: list[int] = []
+
+    def answer(_response: bytes, type_id: int) -> typeinfo.PObject | None:
+        asked.append(type_id)
+        return types.get(type_id)
+
+    client = S7CommPlusClient()
+    with (
+        mock.patch.object(client, "_require_connected", return_value=mock.Mock()),
+        mock.patch.object(client, "_explore_type_info_container", return_value=None),
+        mock.patch.object(typeinfo, "find_type_object", answer),
+        mock.patch("s7commplus.client.MAX_BROWSED_TYPES", limit),
+    ):
+        found = client._explore_types(roots)
+    given = "whole" if found is None else ",".join(str(type_object.relation_id) for type_object in found)
+    return f"{','.join(map(str, asked))};{given}"
+
+
+def type_object(data: bytes) -> str:
+    """A type in the reply to an EXPLORE of it, as the oracle's `typeobject` prints it."""
+    type_id = int.from_bytes(data[:4], "big")
+    found = typeinfo.find_type_object(data[4:], type_id)
+    if found is None:
+        raise ValueError("no such type")
+    modified = typeinfo.find_object_attribute(data[4:], type_id, Ids.VARIABLE_TYPE_STRUCT_MODIFICATION_TIME)
+    return (
+        f"{','.join(map(str, typeinfo.member_type_ids(found)))};{len(found.vartype_list)};{len(found.varname_list)};"
+        f"{'none' if modified is None else modified.hex()}"
+    )
+
+
+class _Reader:
+    """Numbers and texts of a spec, one after another."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data, self.offset = data, 0
+
+    def number(self, size: int) -> int:
+        self.offset += size
+        if self.offset > len(self.data):
+            raise ValueError("truncated")
+        return int.from_bytes(self.data[self.offset - size : self.offset], "big")
+
+    def text(self) -> str:
+        size = self.number(2)
+        self.offset += size
+        if self.offset > len(self.data):
+            raise ValueError("truncated")
+        return self.data[self.offset - size : self.offset].decode()
+
+    def finish(self) -> None:
+        if self.offset != len(self.data):
+            raise ValueError("bytes left over")
+
+
+def random_wanted_blocks(rng: random.Random) -> bytes:
+    """A data-block list, some without a number or an area, and names and numbers that mostly are on it."""
+    long_text = lambda text: len(text.encode()).to_bytes(2, "big") + text.encode()  # noqa: E731
+    blocks = [
+        (rng.choice([0x8A0E0000 + n, 0x8A0E0000 + n, 0]), rng.choice([f"DB{n}", "Motor", "ö"]), rng.choice([n, n, n, 0]))
+        for n in rng.sample(range(1, 40), rng.randint(0, 6))
+    ]
+    spec = bytes([len(blocks)])
+    for area, name, number in blocks:
+        spec += area.to_bytes(4, "big") + long_text(name) + number.to_bytes(4, "big")
+    wanted = [rng.choice(blocks)[rng.choice([1, 2])] for _ in range(rng.randint(0, 3))] if blocks else []
+    if rng.random() < 0.2:
+        wanted.append(rng.choice(["Pump", 0, 65535, 65536, 7]))
+    spec += bytes([len(wanted)])
+    for entry in wanted:
+        spec += b"\0" + long_text(entry) if isinstance(entry, str) else b"\1" + entry.to_bytes(4, "big")
+    return spec
+
+
+def random_type_walk(rng: random.Random) -> list[tuple[str, bytes]]:
+    """The types of a random program to walk, and one of them as a controller's EXPLORE reply gives it."""
+    program = random_tag_program(rng)
+    offset, types = 1, []
+    for _ in range(program[0]):
+        start = offset
+        _, offset = typeinfo.parse_vartype_list(program, offset + 8)
+        names = offset
+        _, offset = typeinfo.parse_varname_list(program, offset)
+        types.append((program[start : start + 4], program[start + 8 : names], program[names:offset]))
+    kept = [entry for entry in types if rng.random() < 0.95]
+    roots = [rng.choice(types)[0] for _ in range(rng.randint(0, 3))]
+    walk = bytes([rng.choice([1, 2, 3, 255, 255, 255]), len(kept)])
+    walk += b"".join(type_id + bytes(4) + members + names for type_id, members, names in kept)
+    walk += bytes([len(roots)]) + b"".join(roots)
+    type_id, members, names = rng.choice(types)
+    modified = encode_pvalue_typed(DataType.TIMESTAMP, rng.randbytes(8))
+    attributes = [b"\xa3" + vlq.encode_uint32_vlq(Ids.VARIABLE_TYPE_STRUCT_MODIFICATION_TIME) + modified] if rng.random() < 0.8 else []
+    attributes += [b"\xa3" + vlq.encode_uint32_vlq(233) + b"\0\x15\x02ab", b"\xab" + members, b"\xac" + names]
+    if rng.random() < 0.2:
+        rng.shuffle(attributes)
+    reply = b"\0\0\0\0\1\6\xa1" + type_id + b"\x83\x7f\0\0" + b"".join(attributes) + b"\xa2\0\0\0\0"
+    asked = type_id if rng.random() < 0.9 else rng.choice(types)[0]
+    return [("typewalk", walk), ("typeobject", asked + reply)]
+
+
+def random_tag_program(rng: random.Random) -> bytes:
+    """A program for `program_tags`: nested types, arrays of every form, and names that hold `.` or `[`."""
+    le = lambda *values: b"".join((value & 0xFFFFFFFF).to_bytes(4, "little") for value in values)  # noqa: E731
+    names = ["a", "b", "x", "a.b", "a[1]", "b[0,1]", "", "a.b[1]", "ö", "Speed", "a]", "["]
+    leaves = sorted(typeinfo.SUPPORTED_SOFTDATATYPES)
+    count = rng.randint(1, 4)
+    ids = [0x100 + k for k in range(count)]
+
+    def element(level: int) -> bytes:
+        kind = rng.randrange(16)
+        softdatatype = rng.choice([1, 1, 40, 5, 19, 62, rng.choice(leaves), rng.choice(leaves), rng.randrange(256)])
+        short = bytes(rng.randrange(256) for _ in range(4))
+        addresses = le(rng.randrange(1 << 16), rng.randrange(1 << 16))
+        # A type refers only to later ones, so no type holds itself; some references lead nowhere.
+        relation = rng.choice([*ids[level + 1 :], *ids[level + 1 :], 0x999])
+        lower, size = rng.choice([0, 0, 1, -2, 5]), rng.choice([0, 1, 2, 3, 9])
+        axes = rng.choice([1, 2, 2, 3, 6])
+        counts = [rng.choice([1, 2, 3, 3, 8, 9]) if axis < 2 else rng.randint(1, 2) for axis in range(axes)] + [0] * (6 - axes)
+        total = 1
+        for value in counts[:axes]:
+            total *= value
+        total = min(total, 40)
+        if rng.random() < 0.1:
+            total = rng.randrange(20)
+            rng.shuffle(counts)
+        grid = le(lower, total) + le(*(rng.choice([0, 1, -1]) for _ in range(6))) + le(*counts)
+        rest, sizes = le(1, 2, 3, 4), le(rng.randrange(64), rng.randrange(64))
+        if kind in (6, 13, 7, 14) or (kind in (0, 5, 12, 15) and rng.random() < 0.8):
+            softdatatype = 17
+        if kind in (1, 8):
+            info = short
+        elif kind in (2, 9):
+            info = short + addresses
+        elif kind in (3, 10):
+            info = short + addresses + le(lower, size)
+        elif kind in (4, 11):
+            info = short + addresses + grid
+        elif kind in (5, 12):
+            info = short + addresses + le(relation) + rest
+        elif kind in (6, 13):
+            info = short + addresses + le(lower, min(size, 3)) + sizes + le(relation) + rest
+        elif kind in (7, 14):
+            small = le(lower, rng.choice([1, 2, 4])) + le(0, 1, 0, 0, 0, 0) + le(2, 2, 0, 0, 0, 0)
+            info = short + addresses + small + sizes + le(relation) + rest
+        elif kind == 15:
+            info = short + addresses + le(relation) + rest + le(5, 6)
+        else:
+            info = short + addresses + le(relation) + rest + le(1, 2, 3, 4, 5, 6) + grid[8:]
+        flags = bytes([kind << 4 | rng.randrange(16), rng.randrange(256), rng.randrange(256)])
+        return le(rng.randrange(1, 200), rng.randrange(1 << 32)) + bytes([softdatatype]) + flags + info
+
+    def block(body: bytes) -> bytes:
+        return len(body).to_bytes(2, "big") + body if body else b""
+
+    program = bytes([count])
+    for level, type_id in enumerate(ids):
+        members = [element(level) for _ in range(rng.choice([0, 1, 2, 3, 4]))]
+        chosen = rng.sample(names, len(members)) if rng.random() < 0.8 else rng.choices(names[:3], k=len(members))
+        if rng.random() < 0.1:
+            chosen = chosen[:-1]
+        encoded = [bytes([len(name.encode())]) + name.encode() + b"\0" for name in chosen]
+        program += type_id.to_bytes(4, "big") + rng.randrange(200).to_bytes(4, "big")
+        program += block((le(0) if members else b"") + b"".join(members)) + b"\0\0" + block(b"".join(encoded)) + b"\0\0"
+    roots = rng.sample(["DB", "DB.a", "Motor", "MArea", "DB[1]"], rng.randint(1, 3))
+    program += bytes([len(roots)])
+    for k, name in enumerate(roots):
+        type_id = rng.choice([ids[0], ids[0], rng.choice(ids), 0x999])
+        program += len(name).to_bytes(2, "big") + name.encode() + (0x8A0E0001 + k).to_bytes(4, "big") + type_id.to_bytes(4, "big")
+    listed = [bytes.fromhex(entry.split("/")[0]).decode() for entry in program_tags(program + b"\0").split(";")[:-2]]
+    asked = rng.sample(listed, min(len(listed), 12)) + ["DB", "DB.a", "", "DB.a[01]", "DB.a[1"]
+    for name in rng.sample(listed, min(len(listed), 6)):
+        cut = rng.randrange(len(name) + 1)
+        asked.append(name[:cut] + rng.choice(["", ".", "[", "]", "1", "[1]", "-"]) + name[cut + rng.randrange(2) :])
+    program += bytes([len(asked)])
+    for name in asked:
+        program += len(name.encode()).to_bytes(2, "big") + name.encode()
+    return program
+
 
 # The text fields of each I&M kind, as (start, length) in the record: the Lean oracle prints
 # them raw, s7commplus decodes them as ASCII and strips spaces and zero bytes.
@@ -1957,6 +2244,47 @@ def check_structures(rng: random.Random, count: int) -> None:
         raise SystemExit(f"{len(wrong)} structs and arrays differ")
 
 
+def subscription_groups_case(rng: random.Random) -> tuple[bytes, str]:
+    """Random subscription items as a `subgroups` spec, and the groups s7commplus creates for them."""
+    limit = rng.choice([0, 900, 900, rng.randrange(150, 1200), 200_000])
+    overhead, container, cycle = rng.randrange(60), rng.getrandbits(32), rng.getrandbits(32)
+    credit = rng.choice([-1, 10, rng.randrange(0x8000)])
+    count = rng.choice([0, 1, 2, rng.randrange(1, 12), rng.randrange(1, 200)])
+    explicit = rng.choice([0, 0, 0.02, 1])
+    items, spec = [], b""
+    for index in range(count):
+        area = rng.choice([0x8A0E0000 + rng.randrange(0x10000), 82, rng.getrandbits(32)])
+        lids = tuple(rng.getrandbits(rng.choice([4, 16, 32])) for _ in range(rng.choice([1, 2, 5, 40 if rng.random() < 0.02 else 3])))
+        reference = rng.choice([index + 1, 1000 + index, rng.randrange(1, 300)]) if rng.random() < explicit else 0
+        item = SubscriptionItem(area, lids, None, 0, reference)
+        items.append(item)
+        spec += struct.pack(">IIIIB", reference, area, 0, item.resolved_sub_area, len(lids))
+        spec += b"".join(struct.pack(">I", lid) for lid in lids)
+    spec = struct.pack(">IBIIHB", limit, overhead, container, cycle, credit & 0xFFFF, count) + spec
+    try:
+        groups = _plan_subscription_groups(items, container, cycle, credit, limit, overhead)
+    except ValueError:
+        return spec, "err"
+    return spec, "ok " + ";".join(",".join(str(item.reference_id) for item in group) for group in groups) + " 0"
+
+
+def check_subscription_groups(rng: random.Random, count: int) -> None:
+    """`Subscription.subscriptionGroups` against the groups `create_subscriptions()` makes."""
+    cases = [subscription_groups_case(rng) for _ in range(count)]
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"subgroups {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{spec.hex()}: lean {line} python {want}" for (spec, want), line in zip(cases, lean) if line != want]
+    accepted = sum(want != "err" for _, want in cases)
+    several = sum(";" in want for _, want in cases)
+    print(f"{len(cases)} item lists split into subscriptions ({accepted} accepted, {several} into several), {len(wrong)} differ")
+    for line in wrong[:5]:
+        print("  DIFFERENT", line[:300])
+    if len(lean) != len(cases) or wrong or not several:
+        raise SystemExit(f"{len(wrong)} subscription plans differ")
+
+
 def random_registry_script(rng: random.Random) -> tuple[bytes, str]:
     """A script of SubscriptionRegistry operations and s7commplus's results, as the
     `subregistry` kind of the Lean oracle prints them."""
@@ -2221,6 +2549,10 @@ def seeds() -> list[tuple[str, bytes]]:
     for reply in captured["replies"]:
         out.append(("network", bytes.fromhex(reply["hex"])))
     out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
+    out += [("tags", random_tag_program(random.Random(k))) for k in range(12)]
+    out += [("wantedblocks", random_wanted_blocks(random.Random(k))) for k in range(12)]
+    for k in range(12):
+        out += random_type_walk(random.Random(k))
     # GetMultiVariables replies, after an item count: return value, value list, error list, then
     # the trailing word. A missing DB answered with an empty value and an error, and a partial
     # error with values (s7commplus #129, #130: CPU 1512SP-1 PN FW V2.9), an array value, a
@@ -2394,6 +2726,10 @@ def main() -> None:
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
     inputs += [case for _ in range(60) for case in random_plcsim(rng)]
+    inputs += [("tags", random_tag_program(rng)) for _ in range(1500)]
+    inputs += [("wantedblocks", random_wanted_blocks(rng)) for _ in range(1500)]
+    for _ in range(1500):
+        inputs += random_type_walk(rng)
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
@@ -2432,6 +2768,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
     check_structures(rng, 3000)
+    check_subscription_groups(rng, 1000)
     check_alarm_texts(rng, 6000)
     check_registry(rng, 300)
     check_preset_streams()

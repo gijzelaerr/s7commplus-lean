@@ -3,6 +3,7 @@ import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects
 import LeanS7CommPlus.ExploreXml
+import LeanS7CommPlus.Browse
 
 /-!
 # The commands both command-line clients run
@@ -26,7 +27,8 @@ transport:
     read-lids AREA LID...              the datatype and the value's bytes
     type-of AREA                       the type-info id of an access area
     type-info                          every type object and its members
-    symbols                            every tag of every data block and process area
+    symbols [BLOCK...]                 every tag of every data block and process area, or of the
+                                       data blocks with these names or numbers
     read-tag BLOCK.TAG                 a tag's datatype and bytes
     read-multi DB:START:SIZE...        one line per range
     write-multi DB:START:HEX...        one line per item
@@ -125,7 +127,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | program-objects | cpu-state | station-name | network-parameters | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | program-objects | cpu-state | station-name | network-parameters | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols [BLOCK...] | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | " ++
@@ -148,6 +150,7 @@ inductive Command where
   | typeOf (area : UInt32)
   | typeInfo
   | symbols
+  | symbolsOf (blocks : List BlockName)
   | readTag (tag : String)
   | readMulti (ranges : List (UInt16 × UInt32 × UInt32))
   | writeMulti (items : List (UInt16 × UInt32 × ByteArray))
@@ -177,6 +180,12 @@ def parseItem (rest : String → Option α) (text : String) : Option (UInt16 × 
   | [db, start, tail] => do pure (← parseDb db, ← parseOffset start, ← rest tail)
   | _ => none
 
+/-- A data block as `symbols` takes it: by number when it is written in digits, else by name. -/
+def parseBlockName (text : String) : BlockName :=
+  match text.toNat? with
+  | some number => .number number
+  | none => .name text
+
 /-- `AREA:LID:LID...`. -/
 def parsePath (text : String) : Option (UInt32 × List UInt32) :=
   match text.splitOn ":" with
@@ -201,6 +210,7 @@ def parseOtherCommand : List String → Option Command
   | ["type-of", area] => do pure (.typeOf (← parseId area))
   | ["type-info"] => some .typeInfo
   | ["symbols"] => some .symbols
+  | "symbols" :: blocks => some (.symbolsOf (blocks.map parseBlockName))
   | ["read-tag", tag] => some (.readTag tag)
   | "read-multi" :: ranges@(_ :: _) => (ranges.mapM (parseItem parseOffset)).map .readMulti
   | "write-multi" :: items@(_ :: _) => (items.mapM (parseItem parseHex)).map .writeMulti
@@ -371,7 +381,7 @@ structure CliOps (σ : Type) (m : Type → Type) extends SessionOps σ m where
   exploreRaw : σ → UInt32 → List UInt32 → m (σ × ByteArray)
   reconnect : σ → m σ
   resubscribe : σ → m (σ × List (Nat × UInt32) × List (Nat × String))
-  subscribe : σ → List (UInt32 × List UInt32) → SubscriptionOptions → m (σ × UInt32)
+  subscribe : σ → List Subscription.RefItem → SubscriptionOptions → m (σ × UInt32)
   receiveNotification : σ → Option UInt32 → m (σ × Notification)
   unsubscribe : σ → UInt32 → m σ
   readAlarms : σ → m (σ × List AlarmRecord)
@@ -524,9 +534,14 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
         ops.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
     pure session
   | .symbols => do
-    let (session, all) ← ops.allLeaves session
-    for (_, area, leaf) in all do
-      ops.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
+    let (session, all) ← ops.allTags session
+    for tag in all do
+      ops.println s!"{tag.name} {accessSequence tag.area tag.lids} {tag.softdatatype}"
+    pure session
+  | .symbolsOf blocks => do
+    let (session, tags) ← ops.tagsOf session blocks
+    for tag in tags do
+      ops.println s!"{tag.name} {accessSequence tag.area tag.lids} {tag.softdatatype}"
     pure session
   | .readTag tag => do
     let (session, value) ← ops.readTag session tag
@@ -569,12 +584,12 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
     pure session
   | .subscribe count variables => do
     -- A 20 ms cycle, as the port CLIs subscribe, so changes show up quickly.
-    let (session, id) ← ops.subscribe session variables { cycleMs := 20 }
+    let (session, id) ← ops.subscribe session (variables.map subscriptionItem) { cycleMs := 20 }
     let session ← receiveNotificationsW ops (some id) true count session
     ops.unsubscribe session id
   | .reconnect => ops.reconnect session
   | .subscribeReconnect count variables => do
-    let (session, id) ← ops.subscribe session variables { cycleMs := 20 }
+    let (session, id) ← ops.subscribe session (variables.map subscriptionItem) { cycleMs := 20 }
     let session ← receiveNotificationsW ops (some id) false count session
     let session ← ops.reconnect session
     let (session, restored, failed) ← ops.resubscribe session

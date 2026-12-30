@@ -210,30 +210,54 @@ as a whole. `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
 given), and `TlsClient.readDbMulti` and `writeDbMulti`, use them. The payloads and splits
 equal s7commplus's byte for byte.
 
-### Tag names
+### Tags and their addresses
 
-Modules: `LeanS7CommPlus.Symbols`, `LeanS7CommPlus.SymbolsAssurance`,
-`LeanS7CommPlus.NameTextAssurance`.
+Modules: `LeanS7CommPlus.TagTree`, `LeanS7CommPlus.TagTreeAssurance`, `LeanS7CommPlus.Symbols`,
+`LeanS7CommPlus.IntText`.
 
-`leaves` lists a data block's tags as s7commplus's browse() does, and `resolveLeaf` turns a
-tag name back into LIDs. `LeanS7CommPlus.leaves_resolve`: every tag `leaves` lists has name
-steps that print as its name (`renderSteps`), and any text `parseName` splits into those
-steps resolves to exactly that tag's LIDs and software datatype, through structs, arrays
-of any dimension (BOOL rows padded to 8), arrays of structs and members without a name.
-The condition, `TypesResolvable`, is that the members of each type object have distinct
-names and every member is a scalar, a struct or an array with an element; the tests check
-it on their type objects. `LeanS7CommPlus.leavesOf_resolve` is the induction behind it, and
-`LeanS7CommPlus.positions_indicesOf` that an element's printed indices give back its
-position.
+`programTags` lists every tag of a program as s7commplus's browse() does: name, LIDs, software
+datatype, byte and bit address in optimized and in standard access, array dimensions and the
+declared length of a STRING. `findTag` finds one tag by its name without listing the others: it
+walks from the data block to the member and element the name leads to. Member names may hold `.`
+or `[`. `LeanS7CommPlus.findTag_eq`: for every name, `findTag` gives exactly the first tag of that
+list with the name, or none when the list has none.
 
-The text is split too. `parseName` works on the characters of the name with `List.splitOn`
-and reads indices as `String.toInt?` does (`parseIntChars`). `LeanS7CommPlus.parseName_stepsText`:
-it reads back exactly the steps `stepsText` printed, when no member name contains `.` or `[`;
-`LeanS7CommPlus.parseIntChars_toString` reads back any printed integer. Together,
-`LeanS7CommPlus.leaves_resolve_name`: every tag `leaves` lists is `.` followed by text that
-`resolveLeaf` resolves to that tag's LIDs and software datatype, given `TypesResolvable` and
-`NamesPlain`. The tests check that the character parser accepts exactly what the former
-`String.splitOn` parser accepted, on 40,000 generated names.
+`onePathPerName` checks, without expanding arrays, that no two siblings share a name and none's
+name goes on from another's. `LeanS7CommPlus.programTags_nodup`: then no two tags share a name.
+`resolveTag` is what reads and writes by name use. `LeanS7CommPlus.resolveTag_only`: the tag it
+gives is in the list, has the name asked for, and **is the only tag with that name**, so a write
+by name cannot reach another variable; `LeanS7CommPlus.resolveTag_self`: when names have one path,
+every tag is resolved by its own name. `LeanS7CommPlus.programTags_tagBlocks`: a data block whose
+name the tag does not start with holds no such tag, so the client reads the type-info ids of the
+others only. `LeanS7CommPlus.countTags_eq`: `countTags` is the length of the list.
+
+The one condition, `TypesRegular`, is on multi-dimensional arrays: the axes in use come first and
+hold every element. `LeanS7CommPlus.positionOf_labelText` is the arithmetic behind it (an
+element's label gives its position back), and `LeanS7CommPlus.parseIntChars_toString` reads back
+any printed integer. The differential fuzzer compares the whole list, addresses included, the
+count, `onePathPerName` and what single names find with s7commplus's `typeinfo.py` (build_flat_list,
+SymbolTree), on random programs with nested types, arrays of every form and names that hold
+`.` or `[`.
+
+### Some data blocks, and a changed program
+
+Modules: `LeanS7CommPlus.Browse`, `LeanS7CommPlus.BrowseAssurance`.
+
+The tags of some data blocks, from an EXPLORE of each of their types, as s7commplus's
+browse(datablocks=...) reads them. `BrowseAssurance.wantedBlocks_ok`: the chosen blocks are listed
+blocks that a name or number asked for names, and every one asked for is among them.
+`BrowseAssurance.exploreTypes_ok`: the fetched types hold every root's type and the type of every
+member of every fetched type, each once. `BrowseAssurance.programTags_selected`: **the tags from
+those types are the tags the whole program's type information gives for the blocks**, addresses
+included, when the types agree with the program's and no type holds itself (`Layered`), as TIA
+Portal enforces. `BrowseAssurance.tagsOf_ok` states it for the client's operation.
+
+A tag list kept between reads (`ProgramCatalog`) records the block list and the modification time of
+each type it was built from. `BrowseAssurance.refreshCatalog_unchanged`: "nothing changed" is said
+only when the block list is the recorded one and every recorded type gave its recorded time in an
+EXPLORE of its own sent after the list, and nothing else was sent. The fuzzer compares the choice
+of blocks, the walk over the types and the reading of a type object with s7commplus's (kinds
+`wantedblocks`, `typewalk`, `typeobject`).
 
 ### Session information
 
@@ -514,7 +538,7 @@ Module: `LeanS7CommPlus.TypedWrite`.
 
 `writeTags` takes each tag's raw big-endian bytes, as s7commplus `write_tags()` does, and
 sends them in the PValue form of the tag's software datatype (`writeForm`, s7commplus
-`catalog._write_type`; `resolveLeaf` gives the datatype with the LIDs). `writeForm_char`,
+`catalog._write_type`; `resolveTag` gives the datatype with the LIDs). `writeForm_char`,
 `writeForm_string`, `writeForm_wstring`, `writeForm_dateAndTime`: the four types s7commplus
 sends as a USINT or as USINT and UINT arrays. `writeForm_supported`: every software
 datatype with a form has one `typedValue` can build. `typedScalar_spec`, `typedValue_spec`:
@@ -596,6 +620,15 @@ exactly its values in `Subscription.UDIntArrayForm`, each VLQ in any 32-bit form
 differential fuzzer runs it against s7commplus's emulator, which is more lenient (it
 ignores the array flags, the reserved words, the high halves of the headers and values
 left over).
+
+Module: `LeanS7CommPlus.SubscriptionGroups`: a subscription too large for one request is split over
+several, as subscribe_symbolic does. `Subscription.subscriptionGroups_spec`: the groups put
+together are the variables asked for, in order, none lost or twice, and none is empty.
+`Subscription.subscriptionGroups_fit`: each group's request fits the size limit, whatever
+reference ids it is given (`Subscription.encodeSubscriptionRequest_size_le` bounds the payload).
+`Subscription.numberItems_spec` and `Subscription.checkReferences_ok`: the items keep the
+ids the caller gave, the others are numbered in order, and a request with an id used twice is refused.
+Fuzz kind `subgroups` compares the groups with s7commplus's.
 
 ### Subscription notifications
 
@@ -785,17 +818,18 @@ pure reader makes of the reply of its one step.
 
 The operations that take several requests (`SessionOps.readItems`, `writeItems`, the
 batch operations on them, `resolveTagLeaves`, `readTags`, `writeTags`, `writeTagsTyped`,
-`symbolTable`, `readTag`, `allLeaves`, `readIdentification`) are written once for any monad
+`readTag`, `allTags`, `readIdentification`) are written once for any monad
 too; [MultiIO](../LeanS7CommPlus/MultiIO.lean) runs them on a trace and says, for a run that
 succeeds, exactly which requests went out, in order, each as the frame `Client.prepare`
 makes of it. `MultiIO.readItems_ok`, `MultiIO.writeItems_ok`: a batch sends the planned
 requests (`planReads`, `planWrites`) for the session's qualifier form and frame overhead and
 nothing else, and no write reply refused its request as a whole. `MultiIO.resolveTagLeaves_ok`:
-resolving tag names sends the data-block list, one read of LID 1 per distinct block in order
-of first mention (`MultiIO.tagRootAreas`), and the type information. `MultiIO.readTags_ok`,
+resolving tag names sends the data-block list, one read of LID 1 per block that can
+hold one of the tags (`tagBlocks`), and the type information, and `MultiIO.resolveTagsIn_only`:
+each resolved tag is the only one of the program with its name. `MultiIO.readTags_ok`,
 `MultiIO.writeTags_ok`, `MultiIO.writeTagsTyped_ok`: the resolution, then the planned batch
 of the resolved variables; a write by raw bytes writes only the values `tagWriteValues` gave.
-`MultiIO.readTag_ok`, `MultiIO.allLeaves_ok`: the tag list reads LID 1 of exactly the listed
+`MultiIO.readTag_ok`, `MultiIO.allTags_ok`: the tag list reads LID 1 of exactly the listed
 blocks with a number and an area (`MultiIO.leafRootAreas`). `MultiIO.readIdentification_ok`:
 the five GetVarSubstreamed requests of `MultiIO.identificationRequests`, in order. Each run
 keeps the session plain or keyed (`MultiIO.SameKind`), so every batch request is planned
@@ -830,7 +864,9 @@ of an accepted reply. `SubscriptionIO.unsubscribe_ok`, `SubscriptionIO.subscribe
 subscription is forgotten only after a DeleteObject reply with return value 0.
 `SubscriptionIO.receiveNotification_sends`, `SubscriptionIO.receiveAlarmNotification_sends`:
 waiting for a notification, whatever arrives and however it ends, sends nothing but credit
-updates, at most one per round. `SubscriptionIO.resubscribe_sends`: re-creating the remembered
+updates, at most one per round. `SubscriptionIO.subscribeAll_sends`, `SubscriptionIO.subscribeAll_ok`: a split subscription sends one
+CreateObject per group at most, in order, and succeeds only when every group was accepted.
+`SubscriptionIO.resubscribe_sends`: re-creating the remembered
 subscriptions sends nothing but subscription CreateObjects, at most one each.
 `SubscriptionIO.setOperatingState_ok`: a change that succeeds sent the state read (when it
 waits), the one operating-state request, answered with return value 0, then nothing but reads

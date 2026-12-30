@@ -151,6 +151,13 @@ def TlsClient.exploreTrees (client : TlsClient) (exploreId : UInt32) (attributes
   | .ok items => pure (client, items)
   | .error message => throw <| IO.userError message
 
+/-- One EXPLORE that the controller may refuse or answer with something else. -/
+def TlsClient.tryExplore (client : TlsClient) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (TlsClient × Option (List Item)) := do
+  let (client, payload) ← client.step (.explore exploreId attributes)
+  let header := client.peer == .controller
+  pure (client, (exploreItems payload header header).toOption)
+
 /-- Request frames over TLS carry an IntegrityId and no HMAC. -/
 def TlsClient.frameOverhead : Nat := requestFrameOverhead true false
 
@@ -161,6 +168,7 @@ instance : PlcSession TlsClient where
   readExchange := TlsClient.readExchange
   writeExchange := TlsClient.writeExchange
   explore := TlsClient.exploreTrees
+  tryExplore := TlsClient.tryExplore
   qualifierForm := fun _ => .vlq
   frameOverhead := fun _ => TlsClient.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
