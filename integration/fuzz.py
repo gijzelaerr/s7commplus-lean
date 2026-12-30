@@ -776,7 +776,7 @@ def check_real_interfaces() -> None:
         cases += [("idpath", bytes([len(p.encode())]) + p.encode() + struct.pack(">H", len(main)) + main) for p in paths]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [kind for (kind, data), line in zip(cases, lean) if line != python_decode(kind, data)]
     resolved = sum(1 for (kind, data), line in zip(cases, lean) if kind == "idpath" and not line.startswith("ok none"))
@@ -1476,7 +1476,7 @@ def check_preset_streams() -> None:
             cases.append((struct.pack(">H", len(dictionary)) + dictionary + data[offset + 6 :], text))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"inflate {spec.hex()}\n" for spec, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [i for i, ((_, text), line) in enumerate(zip(cases, lean))
              if text is not None and not line.startswith(f"ok {text} ")]
@@ -1509,7 +1509,7 @@ def check_block_details() -> None:
         cases.append((dictionaries + struct.pack(">I", rid) + bytes.fromhex(reply["hex"]), expected))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"blockdetails {spec.hex()}\n" for spec, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [(line, expected) for (_, expected), line in zip(cases, lean) if line != f"ok {expected} 0"]
     known = sum(1 for _, expected in cases if not expected.startswith("-/-/-/-/"))
@@ -1535,7 +1535,7 @@ def check_encoders(rng: random.Random, count: int) -> None:
     cases.append(("alarmexplore", b"", build_alarm_explore_request()))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     expected = ["err" if payload is None else f"ok {payload.hex()} 0" for _, _, payload in cases]
     wrong = [f"{kind} {spec.hex()}: lean {line} python {want}"
@@ -1675,7 +1675,7 @@ def check_tag_values(rng: random.Random, count: int) -> None:
             cases.append(("tagvalueint", bytes([sdt]) + number.to_bytes(17, "big", signed=True), python_written(sdt, number)))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [f"{kind} {spec.hex()[:80]}: lean {line[:80]} python {want[:80]}"
              for (kind, spec, want), line in zip(cases, lean) if line != want]
@@ -1837,7 +1837,7 @@ def check_structures(rng: random.Random, count: int) -> None:
             cases.append(("split", spec, "err"))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [f"{kind} {spec!r}: lean {line} python {want}" for (kind, spec, want), line in zip(cases, lean) if line != want]
     accepted = Counter(kind for kind, _, want in cases if want != "err")
@@ -1921,7 +1921,7 @@ def check_registry(rng: random.Random, count: int) -> None:
     cases = [random_registry_script(rng) for _ in range(count)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"subregistry {script.hex()}\n" for script, _ in cases),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     wrong = [f"{script.hex()}: lean {line} python {want}"
              for (script, want), line in zip(cases, lean) if line != f"ok {want} 0"]
@@ -2224,7 +2224,7 @@ def main() -> None:
     inputs += [case for _ in range(60) for case in random_plcsim(rng)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
-        capture_output=True, text=True, check=True, timeout=300,
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
     ).stdout.splitlines()
     if len(lean) != len(inputs):
         raise SystemExit(f"oracle answered {len(lean)} of {len(inputs)} inputs")
