@@ -36,55 +36,6 @@ def usage : String :=
   "usage: s7commplus-lean-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] " ++
     "[--auto-reconnect] " ++ commandUsage ++ " [; COMMAND...]"
 
-/-- A lost connection, as s7commplus's `S7ConnectionError`: a disconnect or a socket
-    failure, not a timeout. Windows reports a send on a reset socket as an invalid
-    argument carrying an OS code (libuv's ENOTCONN, 4053); the client's own input errors
-    carry code 0. -/
-def connectionLost (error : IO.Error) : Bool :=
-  match error with
-  | .invalidArgument _ code _ => code != 0
-  -- On macOS a reset seen by a receive with a deadline (Std's `Selectable.one`) came back
-  -- as a user error holding the socket error's text (CI run of 2026-12-15).
-  | .userError message => message.startsWith "resource vanished (error code: "
-  | _ =>
-    match classifyClientError error with
-    | .disconnected | .transport => true
-    | _ => false
-
-/-- Run a command; with auto-reconnect a read that finds the connection dropped
-    reconnects and runs once more (`Lifecycle.withAutoReconnect`). -/
-def runWithAutoReconnect (client : Client) (limits : BatchLimits) (command : Command) : IO Client := do
-  let op : StateT Client IO (Lifecycle.Outcome Unit) := fun client => do
-    try
-      let client ← runCommand client limits command
-      pure (.ok (), client)
-    catch error =>
-      if client.autoReconnect then
-        IO.eprintln s!"auto-reconnect: command failed (connection lost: {connectionLost error}): {error}"
-      pure (if connectionLost error then .dropped (toString error) else .failed (toString error), client)
-  let onDrop (message : String) : StateT Client IO Lifecycle.Recovery := fun client => do
-    let now ← IO.monoMsNow
-    let context : Lifecycle.DropContext :=
-      { sameSession := true, hasParameters := client.parameters.isSome,
-        dependents := !client.registry.states.isEmpty || !client.registry.restorable.isEmpty ||
-          !client.alarmIds.isEmpty,
-        sinceLastAttemptMs := client.lastAutoReconnectMs.map (now - ·) }
-    let decision := Lifecycle.recover context
-    IO.eprintln s!"auto-reconnect: {reprStr decision} after: {message}"
-    match decision with
-    | .rebuild =>
-      let client ← try ({ client with lastAutoReconnectMs := some now } : Client).reconnect
-        catch error => throw <| IO.userError s!"auto-reconnect failed: {error}"
-      pure (.rebuild, { client with lastAutoReconnectMs := some now })
-    | decision => pure (decision, client)
-  let before := client.lastAutoReconnectMs
-  let (outcome, client) ← (Lifecycle.withAutoReconnect client.autoReconnect command.retriedOnDrop op onDrop).run client
-  -- A failure of the read run again on the new session says so.
-  let again := if client.lastAutoReconnectMs != before then "after auto-reconnect: " else ""
-  match outcome with
-  | .ok () => pure client
-  | .dropped message | .failed message => throw <| IO.userError (again ++ message)
-
 def run (args : List String) : IO UInt32 := do
   -- `--emulator`: the peer is the s7commplus emulator, which places keyed replies'
   -- IntegrityIds differently from a real controller (see `responseIntegrity` and
@@ -118,12 +69,7 @@ def run (args : List String) : IO UInt32 := do
     let client := if emulator then { client with peer := .emulator } else client
     let client := { client with autoReconnect }
     let client ← if renew then client.renewSessionKey (mode.bind id) else pure client
-    let mut client := client
-    for command in commands do
-      client ← runWithAutoReconnect client limits command
-      (← IO.getStdout).flush
-    -- A PLC that resets the connection after a read leaves nothing to close.
-    try client.close catch _ => pure ()
+    runCommands id (fun client change => change client) Client.close client limits commands
     return 0
   | _ => IO.eprintln usage; return 2
 

@@ -1173,7 +1173,16 @@ the handshake are tls13-lean's. The TLS package proves, on tls13-lean's authenti
 proofs and under their cryptographic assumptions, that what its engine hands out was sent
 by the holder of the pinned certificate's key, and runs this session code through the engine
 on a trace: every message the session accepts was read from the engine, and before the
-certificate is accepted no request is sent ([tls/README.md](../tls/README.md#what-is-proved)).
+certificate is accepted no request is sent.
+
+Once open, the session is a `Client` that holds IntegrityId counters (`Client.tls`) and no
+SessionKey, and the TLS client runs the plain client's own operations over a wire that carries
+one frame at a time through the engine, so every theorem about those operations is about a TLS
+session too. `ClientIO.step_tls_ok` says what a request of such a session is: the V2 frame with
+the id its counter holds, answered by a reply that carries the id the request expects. The TLS
+package proves that a request, a subscription, a notification or an alarm that succeeds through
+the engine gives what it gives on a plain trace of the frames the pinned controller sent
+([tls/README.md](../tls/README.md#what-is-proved)).
 
 ## Fixtures
 

@@ -69,9 +69,9 @@ def tlsStepReplyW (roundTrip : ByteArray → m ByteArray) (session : Session) (c
 structure TlsOpened where
   session : Session
   counters : IntegrityCounters
-  /-- The ServerSessionVersion from CreateObject, whose device string picks the
-      legitimation exchange. -/
-  serverSessionVersion : ByteArray
+  /-- The accepted CreateObject reply: its ServerSessionVersion names the device, which picks
+      the legitimation exchange, and it gives the container of the session's subscriptions. -/
+  createReply : CreateObjectReply
   /-- The effective protection level, `none` when the PLC did not report one. -/
   protectionLevel : Option UInt32
 
@@ -87,7 +87,7 @@ def openTlsSessionW (roundTrip : ByteArray → m ByteArray) (session : Session) 
   let (session, counters, _, levelReply) ←
     tlsStepReplyW roundTrip session {} (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
   -- A level the PLC does not report is `none`, as in s7commplus; only a legitimation needs it.
-  pure { session, counters, serverSessionVersion := reply.serverSessionVersion,
+  pure { session, counters, createReply := reply,
          protectionLevel := (decodeProtectionLevel levelReply).toOption }
 
 end Wire

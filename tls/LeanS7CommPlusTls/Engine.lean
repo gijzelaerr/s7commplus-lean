@@ -111,6 +111,28 @@ def EngineState.read (current : EngineState) : Except String ByteArray × Engine
   if current.accepted then (.ok current.incoming, { current with incoming := .empty })
   else (.error engineNotAccepted, current)
 
+/-- How many bytes at the start of `buffer` are one S7CommPlus frame, with the trailer when it
+    follows: 0 when the frame is not whole yet, everything when no frame starts there. -/
+def frameLength (buffer : ByteArray) : Nat :=
+  if buffer.size < 4 then 0
+  else if buffer.get! 0 ≠ 0x72 then buffer.size
+  else
+    let length := 4 + ((buffer.get! 2).toNat * 256 + (buffer.get! 3).toNat)
+    if buffer.size < length then 0
+    else if length + 4 ≤ buffer.size ∧ buffer.get! length = 0x72 ∧ buffer.get! (length + 2) = 0 ∧
+        buffer.get! (length + 3) = 0 then length + 4
+    else length
+
+/-- Take one S7CommPlus frame of the decrypted application data (`frameLength`), nothing when
+    none is whole yet; for an accepted certificate only. The PLC may put a reply and a
+    notification in the same record or data unit. -/
+def EngineState.nextFrame (current : EngineState) : Except String ByteArray × EngineState :=
+  if current.accepted then
+    let length := frameLength current.incoming
+    (.ok (current.incoming.extract 0 length),
+      { current with incoming := current.incoming.extract length current.incoming.size })
+  else (.error engineNotAccepted, current)
+
 /-- A TLS 1.3 cipher suite, as OpenSSL names it. -/
 def suiteName : _root_.Tls.CipherSuite → String
   | .aes128GcmSha256 => "TLS_AES_128_GCM_SHA256"

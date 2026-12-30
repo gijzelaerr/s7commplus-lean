@@ -101,6 +101,10 @@ structure Client where
   keyed : Option Keyed := none
   /-- The key family and public key of a SessionKey session, for renewals. -/
   keyOwner : Option (KeyFamily × ByteArray) := none
+  /-- The IntegrityId counters of a session inside TLS, whose requests carry IntegrityIds and
+      no HMAC. The `tls/` package opens such a session and runs this client's operations over
+      a `Wire` that carries the frames in TLS records. -/
+  tls : Option IntegrityCounters := none
   timeoutMs : Option Nat
   /-- The kind of peer, for where its keyed replies carry their IntegrityId. -/
   peer : PeerProfile := .controller
@@ -308,26 +312,40 @@ def Client.openReplyTo (client : Client) (keyed : Keyed) (request : Request) (se
   keyed.openReplyTo request (client.expectedReplyId keyed request sequence) reply client.peer
     ((client.keyOwner.map Prod.fst).getD .s71200)
 
+/-- The IntegrityId counters of a session inside TLS after it sent `request`. -/
+def Client.tlsAfter (client : Client) (request : Request) : Option IntegrityCounters :=
+  client.tls.map fun counters => (counters.next request.function).2
+
 /-- The frame a request is sent as, its header, the session after it and the keys after
-    it: `Session.send`, or `Session.sendKeyed` in a SessionKey session. `none` for a request
+    it: `Session.send`, `Session.sendKeyed` in a SessionKey session, or `Session.sendV2` in a
+    session inside TLS (whose counters move on by `Client.tlsAfter`). `none` for a request
     the session's phase does not allow. -/
 def Client.prepare (client : Client) (request : Request) :
     Option (ByteArray × RequestHeader × Session × Option Keyed) :=
   match client.keyed with
-  | none => (client.session.send request).map fun (frame, header, sent) => (frame, header, sent, none)
+  | none =>
+    match client.tls with
+    | none => (client.session.send request).map fun (frame, header, sent) => (frame, header, sent, none)
+    | some counters =>
+      (client.session.sendV2 counters request).map fun (frame, header, sent, _) => (frame, header, sent, none)
   | some keyed =>
     (client.session.sendKeyed keyed request).map fun (frame, header, sent, keyed) => (frame, header, sent, some keyed)
 
 /-- The reply header and payload of a received reply frame: SystemEvents between its
     fragments dropped, then reassembled and split, or in a SessionKey session opened under
-    the key and checked for the IntegrityId the request expects (`Client.openReplyTo`). -/
+    the key and checked for the IntegrityId the request expects (`Client.openReplyTo`). In a
+    session inside TLS a read reply must carry the request's id plus its sequence number
+    (`tlsReplyIntegrityId`). -/
 def Client.acceptReply (client : Client) (request : Request) (header : RequestHeader) (replyFrame : ByteArray) :
     Except String (ResponseHeader × ByteArray) := do
   let replyFrame ← (dropSystemEvents replyFrame).mapError fun error => s!"SystemEvent between reply fragments: {reprStr error}"
   match client.keyed with
   | none =>
     let (_, message) ← (reassemble replyFrame).mapError fun error => s!"reply frame: {reprStr error}"
-    (splitResponse message).mapError fun error => s!"reply header: {reprStr error}"
+    let (reply, payload) ← (splitResponse message).mapError fun error => s!"reply header: {reprStr error}"
+    if let some counters := client.tls then
+      checkReplyTo request (tlsReplyIntegrityId request (counters.next request.function).1 header.sequence) reply payload
+    pure (reply, payload)
   | some before => client.openReplyTo before request header.sequence replyFrame
 
 section Wire
@@ -377,14 +395,14 @@ def Client.stepW (wire : Wire m) (client : Client) (request : Request)
   let (reply, payload, header, sent, keyed, notifications) ← client.exchangeW wire request
   let some next := sent.receive request header reply (sessionId payload)
     | failW s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
-  pure ({ client with session := next, keyed, notifications }, payload)
+  pure ({ client with session := next, keyed, notifications, tls := client.tlsAfter request }, payload)
 
 /-- Send a request that gets no answer over `wire` (a subscription's credit update): the
     frame `Client.prepare` makes, and the client with the session and keys after it. -/
 def Client.sendOnlyW (wire : Wire m) (client : Client) (request : Request) (refusal : String) : m Client := do
   let some (frame, _, session, keyed) := client.prepare request | failW refusal
   wire.send frame
-  pure { client with session, keyed }
+  pure { client with session, keyed, tls := client.tlsAfter request }
 
 end Wire
 
@@ -807,6 +825,16 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
   let client ← Client.openKeyed host port testKey2 password timeoutMs peer
   pure { client with parameters := some { host, port, timeoutMs, mode := .sessionKey testKey2 password } }
 
+/-- What a client keeps when it reconnects as `fresh`: its settings, and the data
+    subscriptions as ones to create again. -/
+def Client.carryOver (client fresh : Client) : Client :=
+  { fresh with
+    peer := client.peer, registry := client.registry.clear,
+    subscriptionChangeCounter := client.subscriptionChangeCounter,
+    subscriptionRelationId := client.subscriptionRelationId,
+    maxRequestBytes := client.maxRequestBytes,
+    autoReconnect := client.autoReconnect, lastAutoReconnectMs := client.lastAutoReconnectMs }
+
 /-- s7commplus `reconnect()`: close this session and open another with the same
     parameters. The data subscriptions are cleared and remembered for `resubscribe`
     (`SubscriptionRegistry.Registry.clear`), the alarm subscriptions forgotten; the next
@@ -818,12 +846,7 @@ def Client.reconnect (client : Client) : IO Client := do
     | .plain => Client.connect parameters.host parameters.port parameters.timeoutMs
     | .sessionKey testKey2 password =>
       Client.connectSessionKey parameters.host parameters.port testKey2 password parameters.timeoutMs client.peer
-  pure { fresh with
-    peer := client.peer, registry := client.registry.clear,
-    subscriptionChangeCounter := client.subscriptionChangeCounter,
-    subscriptionRelationId := client.subscriptionRelationId,
-    maxRequestBytes := client.maxRequestBytes,
-    autoReconnect := client.autoReconnect, lastAutoReconnectMs := client.lastAutoReconnectMs }
+  pure (client.carryOver fresh)
 
 /-- Renew the session key under the old one: read a fresh challenge, build a new blob
     and session key, write the SecurityKey with SetVariable to address 1830, and install
@@ -851,8 +874,17 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
     Transport.disconnect client.connection client.timeoutMs
     throw <| IO.userError s!"{message}; connection closed"
 
+/-- Whether this session's requests carry IntegrityIds: a SessionKey session's and a
+    session's inside TLS do. -/
+def Client.identified (client : Client) : Bool := client.keyed.isSome || client.tls.isSome
+
+/-- Whether this session's EXPLORE replies carry an IntegrityId before the objects. Inside TLS
+    the s7commplus emulator sends none. -/
+def Client.exploreIdentified (client : Client) : Bool :=
+  client.keyed.isSome || (client.tls.isSome && client.peer == .controller)
+
 def Client.qualifierForm (client : Client) : QualifierForm :=
-  if client.keyed.isSome then .vlq else .fixed
+  if client.identified then .vlq else .fixed
 
 /-! ## Data subscriptions
 
@@ -966,9 +998,9 @@ def alarmEvent (message : ByteArray) : Except String AlarmEvent := do
          changeCounter := n.head.changeCounter, timestamp := n.head.timestamp, alarms }
 
 /-- Bytes this session's request frames add to a payload: no IntegrityId in a plain V1
-    session; an IntegrityId and the HMAC in a SessionKey session. -/
+    session; an IntegrityId inside TLS, and the HMAC too in a SessionKey session. -/
 def Client.frameOverhead (client : Client) : Nat :=
-  requestFrameOverhead client.keyed.isSome client.keyed.isSome
+  requestFrameOverhead client.identified client.keyed.isSome
 
 /-- The CreateObject request of a data subscription to these items, or why it is refused
     before anything is sent: s7commplus `create_subscription()`. An item without a reference
@@ -1355,7 +1387,7 @@ def Client.receiveAlarmNotification (client : Client) : IO (Client × AlarmEvent
 def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseIntegrity :=
   match client.keyed, client.keyOwner with
   | some _, some (family, _) => LeanS7CommPlus.responseIntegrity client.peer family function
-  | _, _ => .none
+  | _, _ => if client.tls.isSome then .trailing 4 else .none
 
 section Wire
 variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
@@ -1500,7 +1532,7 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
 
 /-- The active alarms in the reply to an EXPLORE of the alarm subsystem. -/
 def Client.alarmsOfReply (client : Client) (payload : ByteArray) : Except String (List AlarmRecord) :=
-  match exploreItems payload (client.peer == .controller) client.keyed.isSome with
+  match exploreItems payload (client.peer == .controller) client.exploreIdentified with
   | .error message => .error message
   | .ok items =>
     match alarmRecords items with
@@ -1652,7 +1684,7 @@ variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
 def Client.exploreTreesW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
     m (Client × List Item) := do
   let (client, payload) ← client.stepW wire (.explore exploreId attributes)
-  match exploreItems payload (client.peer == .controller) client.keyed.isSome with
+  match exploreItems payload (client.peer == .controller) client.exploreIdentified with
   | .ok items => pure (client, items)
   | .error message => failW message
 
@@ -1661,7 +1693,7 @@ def Client.exploreTreesW (wire : Wire m) (client : Client) (exploreId : UInt32) 
 def Client.tryExploreW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
     m (Client × Option (List Item)) := do
   let (client, payload) ← client.stepW wire (.explore exploreId attributes)
-  pure (client, (exploreItems payload (client.peer == .controller) client.keyed.isSome).toOption)
+  pure (client, (exploreItems payload (client.peer == .controller) client.exploreIdentified).toOption)
 
 /-- EXPLORE over `wire`, the reply payload as it came, once its return value is zero. -/
 def Client.exploreRawW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :

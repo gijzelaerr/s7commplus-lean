@@ -132,11 +132,11 @@ theorem explore_sends (client : Client) (exploreId : UInt32) (attributes : List 
 theorem explore_ok {client next : Client} {exploreId : UInt32} {attributes : List UInt32} {items : List Item}
     {t t' : Trace} (h : traceOps.explore client exploreId attributes t = .ok (next, items) t') :
     ∃ payload t₁, stepOf client (.explore exploreId attributes) t = .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items := by
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items := by
   obtain ⟨⟨stepped, payload⟩, t₁, hs, h⟩ := bind_ok h
   refine ⟨payload, t₁, ?_⟩
   dsimp only at h
-  cases hx : exploreItems payload (stepped.peer == .controller) stepped.keyed.isSome with
+  cases hx : exploreItems payload (stepped.peer == .controller) stepped.exploreIdentified with
   | ok value =>
     rw [hx] at h
     obtain ⟨he, -⟩ := pure_ok h
@@ -304,7 +304,7 @@ theorem listDataBlocks_ok {client next : Client} {blocks : List (UInt32 × Strin
       stepOf client
         (.explore ObjectId.thePlcProgram [AttributeId.objectVariableTypeName, AttributeId.blockNumber]) t =
         .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items ∧
       collectDataBlocks items 0 none = blocks := by
   obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
   obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
@@ -320,7 +320,7 @@ theorem readCpuState_ok {client next : Client} {state : CpuState} {t t' : Trace}
     (h : traceOps.readCpuState client t = .ok (next, state) t') :
     ∃ payload t₁ items,
       stepOf client (.explore cpuExecUnitId []) t = .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items ∧
       LeanS7CommPlus.readCpuState items = .ok state := by
   obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
   obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
@@ -338,7 +338,7 @@ theorem readBlockProperties_ok {client next : Client} {relationId : UInt32} {pro
     {t t' : Trace} (h : traceOps.readBlockProperties client relationId t = .ok (next, properties) t') :
     ∃ payload t₁ items,
       stepOf client (.explore relationId blockPropertyAttributes) t = .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items ∧
       LeanS7CommPlus.blockProperties relationId items = .ok properties := by
   obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
   obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
@@ -355,7 +355,7 @@ theorem readStationName_ok {client next : Client} {name : Option String} {t t' :
     (h : traceOps.readStationName client t = .ok (next, name) t') :
     ∃ payload t₁ items,
       stepOf client (.explore Network.stationId [Network.stationNameAttribute]) t = .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items ∧
       Network.stationName items = .ok name := by
   obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
   obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
@@ -372,7 +372,7 @@ theorem readNetworkParameters_ok {client next : Client} {parameters : Network.Pa
     (h : traceOps.readNetworkParameters client t = .ok (next, parameters) t') :
     ∃ payload t₁ items,
       stepOf client (.explore Network.parametersId [Network.parametersAttribute]) t = .ok (next, payload) t₁ ∧
-      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      exploreItems payload (next.peer == .controller) next.exploreIdentified = .ok items ∧
       Network.networkParameters items = .ok parameters := by
   obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
   obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx

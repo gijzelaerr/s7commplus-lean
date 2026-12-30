@@ -147,7 +147,7 @@ theorem stepReply_ok {session next : Session} {counters counters' : IntegrityCou
 /-- Opening the session inside TLS sends exactly three frames: the CreateObject request,
     the SetupSession request with the ServerSessionVersion of an accepted CreateObject
     reply, and the protection-level read with the first IntegrityId; it succeeds only when
-    the SetupSession reply is accepted, and keeps the ServerSessionVersion it sent. -/
+    the SetupSession reply is accepted, and keeps that CreateObject reply. -/
 theorem openTls_ok {session : Session} {opened : TlsOpened} {t t' : Trace}
     (h : openTlsSessionW traceRoundTrip session t = .ok opened t') :
     ∃ (created setup : Session) (payload setupReply : ByteArray) (reply : CreateObjectReply)
@@ -159,7 +159,7 @@ theorem openTls_ok {session : Session} {opened : TlsOpened} {t t' : Trace}
       setupReplyAccepted setupReply = .ok () ∧
       setup.sendV2 {} (.getVarSubstreamed AttributeId.effectiveProtectionLevel) =
         some (levelFrame, header₃, sent₃, opened.counters) ∧
-      opened.serverSessionVersion = reply.serverSessionVersion ∧
+      opened.createReply = reply ∧
       t'.sent = ((t.sent.push createFrame).push setupFrame).push levelFrame := by
   unfold openTlsSessionW at h
   obtain ⟨⟨created, payload⟩, t₁, h₁, h⟩ := bind_ok h
