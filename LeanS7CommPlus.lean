@@ -72,6 +72,7 @@ import LeanS7CommPlus.Subscription
 import LeanS7CommPlus.SubscriptionRegistry
 import LeanS7CommPlus.TypedWrite
 import LeanS7CommPlus.TagValues
+import LeanS7CommPlus.TagStructures
 import LeanS7CommPlus.Devices
 import LeanS7CommPlus.SessionInfo
 import LeanS7CommPlus.Control

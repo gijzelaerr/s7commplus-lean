@@ -526,6 +526,25 @@ never refused before it is sent. The byte layouts and ranges are s7commplus's, f
 Portal's documentation and controllers; that is not a theorem. `integration/fuzz.py`
 compares both directions with s7commplus for every type, near the limits of its range.
 
+### Structs and arrays
+
+Module: `LeanS7CommPlus.TagStructures`.
+
+s7commplus's `read_value()` reads a struct or array as its scalar leaves and puts them
+together (`assemble`), and `write_value()` takes such a value apart (`split`). Both work on
+the leaves' names, which `TagStructures.parsePath_renderPath` proves are read back as the
+member names and indices they were printed from (names without `.`, `[` or `]`).
+`TagStructures.split_assemble`: taking apart what was put together gives each leaf its own
+value back, however structs and arrays are nested and whatever the array bounds.
+`TagStructures.split_sublist`: whatever value is given, only leaves of the struct are
+written, each at most once and in the catalog's order.
+`TagStructures.writeStructure_readStructure` joins this to the tag values: writing back a
+struct or array that was read sends every leaf, and reading it again gives the same value.
+A DTL becomes a date and time of whole microseconds, so the round trips ask that the DTLs in
+the struct hold no more than that (`DtlsExact`: range, whole microseconds and the date's own
+weekday); `TagStructures.dtlOf_dtlMembers`: a date and time written to a DTL always reads
+back as itself.
+
 ### The batch loops
 
 Module: `LeanS7CommPlus.MultiAssurance`.

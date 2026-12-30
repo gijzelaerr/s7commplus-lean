@@ -35,7 +35,8 @@ and checks that the Lean encoders write the payloads of s7commplus `build_subscr
 `_build_area_read_payload` and `_build_area_write_payload` byte for byte.
 
 For every software datatype it also compares the value of a tag's raw bytes and the bytes of
-a value with s7commplus's `values.decode` and `values.encode`, near the limits of each range.
+a value with s7commplus's `values.decode` and `values.encode`, near the limits of each range, and random
+structs, arrays and DTLs, some with malformed names or values, with `values.assemble` and `split`.
 
 usage: fuzz.py [SEED]
 """
@@ -119,7 +120,7 @@ from s7commplus.subscription import (
 )
 from s7commplus.typeinfo import Softdatatype, parse_varname_list, parse_vartype_list
 from s7commplus.values import _FORMATS
-from s7commplus.values import decode as decode_value, encode as encode_value
+from s7commplus.values import _DTL_MEMBERS, assemble, decode as decode_value, encode as encode_value, split
 
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = ROOT / ".lake" / "build" / "bin" / ("s7commplus-lean-decode.exe" if os.name == "nt" else "s7commplus-lean-decode")
@@ -1686,6 +1687,168 @@ def check_tag_values(rng: random.Random, count: int) -> None:
         raise SystemExit(f"{len(wrong)} tag values differ")
 
 
+def random_leaves(rng: random.Random, name: str, depth: int) -> list[tuple[str, object]]:
+    """The leaves of a random struct, array or DTL (whose fields may be out of range), or one leaf."""
+    kind = rng.random() if depth else 1.0
+    if kind < 0.35:
+        members = rng.sample(["a", "b", "YEAR", "Motor 1", "x_2", "DAY", "\u00e4"], rng.randrange(1, 5))
+        return [leaf for member in members for leaf in random_leaves(rng, f"{name}.{member}", depth - 1)]
+    if kind < 0.7:
+        ranges = [range(low, low + rng.randrange(1, 4)) for low in (rng.choice([-12, -1, 0, 1, 9]) for _ in range(rng.choice([1, 1, 2, 3])))]
+        labels: list[str] = [""]
+        for places in ranges:
+            labels = [f"{label},{place}".lstrip(",") for label in labels for place in places]
+        return [leaf for label in labels for leaf in random_leaves(rng, f"{name}[{label}]", depth - 1)]
+    if kind < 0.85:
+        fields = [rng.choice([1970, 2026, 2262, 1969, 2263, 0, 9999, 10000]), rng.randrange(1, 13), rng.choice([1, 11, 12, 28, 29, 30, 31]),
+                  rng.randrange(1, 8), rng.randrange(24), rng.randrange(60), rng.randrange(60),
+                  rng.choice([0, 1000, 999_999_999, 854_775_807, rng.randrange(10**9), 10**9, -1])]
+        if rng.random() < 0.2:
+            fields[rng.randrange(8)] = rng.choice([0, 13, 24, 31, 32, 60, -1])
+        values: list[object] = list(fields)
+        if rng.random() < 0.1:
+            values[rng.randrange(8)] = b"\x07"
+        order = list(zip(_DTL_MEMBERS, values))
+        if rng.random() < 0.2:
+            rng.shuffle(order)
+        return [(f"{name}.{member}", value) for member, value in order]
+    return [(name, rng.choice([rng.randrange(-5, 100), rng.randrange(1 << 31), bytes([rng.randrange(256)])]))]
+
+
+def spoil_leaves(rng: random.Random, leaves: list[tuple[str, object]]) -> list[tuple[str, object]]:
+    """Leaves with a change now and then: another order, a leaf missing, twice or below another, or an odd name."""
+    leaves = list(leaves)
+    if not leaves or rng.random() < 0.5:
+        return leaves
+    index = rng.randrange(len(leaves))
+    name, value = leaves[index]
+    change = rng.randrange(7)
+    if change == 0:
+        rng.shuffle(leaves)
+    elif change == 1:
+        del leaves[index]
+    elif change == 2:
+        leaves.insert(rng.randrange(len(leaves) + 1), (name, value))
+    elif change == 3:
+        leaves.append((name + rng.choice([".a", "[0]", "[1,2]"]), value))
+    elif change == 4:
+        leaves[index] = (name + rng.choice([".", "..a", "[", "[]", "[1", "[a]", "[1,]", "[ 1]", "[-]", "[1_0]", "]", "x", "[--1]", "[007]"]), value)
+    elif change == 5:
+        cut = rng.randrange(1, len(name) + 1)
+        leaves[index] = (name[:cut] + rng.choice([".b", "[3]", "[1,1]", ""]) + name[cut:], value)
+    else:
+        leaves.append(("DB.s" + rng.choice(["[0]", "[1,2]", ".a", ".NANOSECOND"]), value))
+    return leaves
+
+
+def spoil_value(rng: random.Random, value: object) -> object:
+    """A value with a member or element missing, added or replaced somewhere, now and then."""
+    if rng.random() < 0.3 or not isinstance(value, (dict, list)) or not value:
+        return rng.choice([value, value, value, 5, [], [1], {}, datetime.datetime(2026, 12, 30, 6, 1, 4, 1), datetime.datetime(1969, 12, 31),
+                           datetime.datetime(2262, 4, 11, 23, 47, 16, 854775), datetime.datetime(2262, 4, 11, 23, 47, 16, 854776)])
+    if isinstance(value, list):
+        elements = list(value)
+        index = rng.randrange(len(elements))
+        change = rng.randrange(5)
+        if change == 0:
+            return {rng.choice([(place,), place]): element for place, element in enumerate(elements)}
+        if change == 1:
+            del elements[index]
+        elif change == 2:
+            elements.append(elements[index])
+        else:
+            elements[index] = spoil_value(rng, elements[index])
+        return elements
+    members = dict(value)
+    key = rng.choice(list(members))
+    change = rng.randrange(4)
+    if change == 0:
+        del members[key]
+    elif change == 1:
+        members[rng.choice(["a", "b", "zz", (0,), (1, 2)])] = 5
+    else:
+        members[key] = spoil_value(rng, members[key])
+    return members
+
+
+def short_text(text: str) -> bytes:
+    return bytes([len(text.encode())]) + text.encode()
+
+
+def structure_bytes(value: object) -> bytes:
+    """A value as the oracle's `split` reads it."""
+    if isinstance(value, datetime.datetime):
+        return b"\x02" + struct.pack(">7I", value.year, value.month, value.day, value.hour, value.minute, value.second, value.microsecond)
+    if isinstance(value, dict):
+        out = bytes([3, len(value)])
+        for key, child in value.items():
+            index = (key,) if isinstance(key, int) else key
+            out += b"\x00" + short_text(index) if isinstance(index, str) else struct.pack(f">B{len(index)}i", len(index), *index)
+            out += structure_bytes(child)
+        return out
+    if isinstance(value, list):
+        return bytes([4, len(value)]) + b"".join(map(structure_bytes, value))
+    if isinstance(value, bytes):
+        return b"\x01" + value
+    assert isinstance(value, int)
+    return struct.pack(">Bi", 0, value)
+
+
+def structure_text(value: object) -> str:
+    """A value as the oracle prints it (`treeText`)."""
+    if isinstance(value, datetime.datetime):
+        fields = (value.year, value.month, value.day, value.hour, value.minute, value.second, value.microsecond)
+        return "@" + ":".join(map(str, fields))
+    if isinstance(value, dict):
+        def label(key: object) -> str:
+            if isinstance(key, str):
+                return f".{key}"
+            return f"[{','.join(map(str, key if isinstance(key, tuple) else (key,)))}]"
+        return "{" + "".join(f"{label(key)}={structure_text(child)};" for key, child in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + "".join(f"{structure_text(child)};" for child in value) + "]"
+    return f"x{value[0]}" if isinstance(value, bytes) else str(value)
+
+
+def check_structures(rng: random.Random, count: int) -> None:
+    """`TagStructures` against s7commplus's `assemble` and `split`, malformed names and values included."""
+    cases: list[tuple[str, bytes, str]] = []
+    back = 0
+    while len(cases) < 2 * count:
+        leaves = random_leaves(rng, "DB.s", 3)
+        if len(leaves) > 60:
+            continue
+        given = spoil_leaves(rng, leaves)
+        spec = short_text("DB.s") + b"".join(short_text(name) + structure_bytes(leaf) for name, leaf in given)
+        try:
+            value: object = assemble("DB.s", given)
+            cases.append(("assemble", spec, f"ok {structure_text(value)} 0"))
+        except (ValueError, IndexError):  # IndexError: indices of different dimensions, which no catalog lists
+            cases.append(("assemble", spec, "err"))
+            value = 5
+        names = list(dict.fromkeys(name for name, _ in (given if rng.random() < 0.8 else leaves)))  # distinct, as in a catalog
+        value = value if rng.random() < 0.4 else spoil_value(rng, value)
+        spec = short_text("DB.s") + structure_bytes(value) + b"".join(map(short_text, names))
+        try:
+            parts = split("DB.s", value, names)
+            back += list(parts.items()) == given
+            cases.append(("split", spec, "ok " + "".join(f"{name}={structure_text(part)};" for name, part in parts.items()) + "end 0"))
+        except (TypeError, ValueError, IndexError):
+            cases.append(("split", spec, "err"))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{kind} {spec!r}: lean {line} python {want}" for (kind, spec, want), line in zip(cases, lean) if line != want]
+    accepted = Counter(kind for kind, _, want in cases if want != "err")
+    print(f"{len(cases)} structs and arrays ({', '.join(f'{kind} accepted {n}' for kind, n in accepted.items())}, "
+          f"{back} given back leaf by leaf), {len(wrong)} differ")
+    for line in wrong[:20]:
+        print("  DIFFERENT", line)
+    if len(lean) != len(cases) or wrong:
+        raise SystemExit(f"{len(wrong)} structs and arrays differ")
+
+
 def random_registry_script(rng: random.Random) -> tuple[bytes, str]:
     """A script of SubscriptionRegistry operations and s7commplus's results, as the
     `subregistry` kind of the Lean oracle prints them."""
@@ -2096,6 +2259,7 @@ def main() -> None:
         raise SystemExit(f"{len(different)} inputs decode differently")
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
+    check_structures(rng, 3000)
     check_registry(rng, 300)
     check_preset_streams()
     check_block_details()
