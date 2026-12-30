@@ -3,7 +3,7 @@ import LeanS7CommPlus
 /-!
 A command-line client for the integration tests and for PLCs without TLS:
 
-    s7commplus-lean-cli [--emulator] [--max-items N] [--max-request-bytes N]
+    s7commplus-lean-cli [--emulator] [--max-items N] [--max-request-bytes N] [--session-role N]
         [--sessionkey | --test-key2 HEX] [--password PW] [--renew] [--auto-reconnect]
         HOST PORT COMMAND [; COMMAND...]
 
@@ -15,6 +15,8 @@ With `--sessionkey` first, the client opens a V1 SessionKey session. With
 so that the session key matches the one the emulator is configured with; everything
 else in the blob is drawn at random. `--password PW` after either legitimates the
 session with that password, and `--renew` renews the session key once after connecting.
+`--session-role N` asks for a ServerSession.Role, as s7commplus's `session_role` does; without
+it none is asked for.
 `--emulator` says the peer is the s7commplus emulator: its keyed replies carry their
 IntegrityIds where `responseIntegrity .emulator` and `emulatorReplyIdFill` say, not where
 a controller of the same key family puts them, and its EXPLORE replies have no ExploreId
@@ -44,6 +46,7 @@ def run (args : List String) : IO UInt32 := do
   let emulator := args.contains "--emulator"
   let args := args.filter (· != "--emulator")
   let some (limits, args) := parseLimits args | IO.eprintln usage; return 2
+  let some (role, args) := parseSessionRole args | IO.eprintln usage; return 2
   let (mode, args) : Option (Option ByteArray) × List String := match args with
     | "--sessionkey" :: rest => (some none, rest)
     | "--test-key2" :: hex :: rest => (some (parseHex hex), rest)
@@ -64,8 +67,8 @@ def run (args : List String) : IO UInt32 := do
     let client ← match mode with
       | some testKey2 =>
         Client.connectSessionKey host (UInt16.ofNat port) testKey2 password
-          (peer := if emulator then .emulator else .controller)
-      | none => Client.connect host (UInt16.ofNat port)
+          (peer := if emulator then .emulator else .controller) (role := role)
+      | none => Client.connect host (UInt16.ofNat port) (role := role)
     let client := if emulator then { client with peer := .emulator } else client
     let client := { client with autoReconnect }
     let client ← if renew then client.renewSessionKey (mode.bind id) else pure client

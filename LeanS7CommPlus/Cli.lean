@@ -5,6 +5,8 @@ import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects
 import LeanS7CommPlus.ExploreXml
 import LeanS7CommPlus.Browse
+import LeanS7CommPlus.BlockLookup
+import LeanS7CommPlus.NamedValues
 
 /-!
 # The commands both command-line clients run
@@ -22,6 +24,7 @@ transport:
     station-name                       the station name, or an empty line without one
     network-parameters                 the interface X1's address, mask, router and device name
     block-properties RID               one "field value" line per property sent
+    properties DB|FB|FC|OB BLOCK       the same of a block given by its name or number
     explore-xml RID ZLIB_DICTS_DIR     the first zlib document of the object's EXPLORE reply
     identify                           one "field value" line per identification field read
     clock                              the PLC clock in nanoseconds since 1970 UTC
@@ -125,9 +128,18 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
   | some maxItems, some maxRequestBytes => some ({ maxItems, maxRequestBytes }, args)
   | _, _ => none
 
+/-- `--session-role N`, anywhere in the arguments: the ServerSession.Role to ask for (none
+    without it, as s7commplus `session_role`) and the other arguments, or `none` for a value
+    that is not a UInt32. -/
+def parseSessionRole (args : List String) : Option (Option UInt32 × List String) :=
+  match takeOption "--session-role" args with
+  | (none, args) => some (none, args)
+  | (some (some role), args) => if role < 2 ^ 32 then some (some (UInt32.ofNat role), args) else none
+  | (some none, _) => none
+
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
-  "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
+  "[--session-role N] [--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
     "browse | program-objects | cpu-state | station-name | network-parameters | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols [BLOCK...] | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
@@ -159,6 +171,9 @@ inductive Command where
   | writeLidsMulti (variables : List (UInt32 × List UInt32 × Value))
   | readTags (tags : List String)
   | writeTags (values : List (String × ByteArray))
+  | readValues (names : List String)
+  | copyValue (source target : String)
+  | propertiesOf (type : BlockType) (block : BlockName)
   | setClock (nanoseconds : UInt64)
   | setOperatingState (request : OperatingStateRequest)
   | subscribe (count : Nat) (variables : List (UInt32 × List UInt32))
@@ -224,6 +239,16 @@ def parseOtherCommand : List String → Option Command
         pure (area, lids, Value.scalar (.blob 0 (← parseHex hex)))
       | _ => none).map .writeLidsMulti
   | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
+  | "read-values" :: names@(_ :: _) => some (.readValues names)
+  | ["copy-value", source, target] => some (.copyValue source target)
+  | ["properties", type, block] => do
+    let type ← match type with
+      | "DB" => some BlockType.db
+      | "FB" => some .fb
+      | "FC" => some .fc
+      | "OB" => some .ob
+      | _ => none
+    pure (.propertiesOf type (parseBlockName block))
   | ["alarms"] => some .alarms
   | ["subscribe-alarms", count] => do
     let count ← count.toNat?
@@ -278,7 +303,7 @@ def blockPropertiesLines (p : BlockProperties) : List String :=
   let texts (field : String) (entries : List (UInt32 × ByteArray)) :=
     entries.map fun (lcid, text) => s!"{field} {lcid.toNat} {textOf text}"
   [s!"type {p.blockType.getD s!"class {p.classId.toNat}"}"] ++
-    p.name.toList.map (fun name => s!"name {textOf name}") ++
+    p.name.toList.map (fun name => s!"name {decodeName name}") ++
     number "number" p.number ++ number "language" p.language ++
     number "load-memory" p.loadMemory ++ number "work-memory" p.workMemory ++
     time "code-modified" p.codeModified ++ time "interface-modified" p.interfaceModified ++
@@ -344,6 +369,32 @@ def resultLine (result : ItemResult) : String :=
   | .ok value => valueLine value
   | .error code => s!"error {showCode code}"
 
+/-- A value read by name as text: a struct as `{.member=VALUE;}` with an array index as
+    `[I]=VALUE;`, an array as `[VALUE;]`, a date and time as its fields behind `@`, a string's
+    bytes or UTF-16 units in hex behind `x` or `u`, and bytes without a value of their type
+    behind `?`. -/
+def valueText (value : TagStructures.Tree TagStructures.LeafValue) : String :=
+  match value with
+  | .leaf (.value (.chars bytes)) => "x" ++ toHex bytes.toByteArray
+  | .leaf (.value (.wchars units)) =>
+    "u" ++ toHex (units.flatMap fun unit => [UInt8.ofNat (unit / 256), UInt8.ofNat (unit % 256)]).toByteArray
+  | .leaf (.value value) => value.text
+  | .leaf (.raw bytes) => "?" ++ toHex bytes.toByteArray
+  | .moment m => "@" ++ ":".intercalate (m.fields.map toString)
+  | .dict members =>
+    "{" ++ String.join (members.attach.map fun ⟨(step, child), _⟩ => step.render ++ "=" ++ valueText child ++ ";") ++ "}"
+  | .list elements => "[" ++ String.join (elements.attach.map fun ⟨child, _⟩ => valueText child ++ ";") ++ "]"
+decreasing_by
+  · rename_i h
+    have := List.sizeOf_lt_of_mem h
+    simp only [Prod.mk.sizeOf_spec] at this
+    simp only [TagStructures.Tree.dict.sizeOf_spec]
+    omega
+  · rename_i h
+    have := List.sizeOf_lt_of_mem h
+    simp only [TagStructures.Tree.list.sizeOf_spec]
+    omega
+
 /-- One line per written item: `ok`, or its PLC error. -/
 def writtenLine (error : Option UInt64) : String :=
   match error with
@@ -363,10 +414,10 @@ def parseCommands (args : List String) : Option (List Command) :=
 /-- The commands s7commplus runs once more after reconnecting when `auto_reconnect` is on
     and the connection dropped: the reads it decorates with `_retry_on_dropped_connection`
     (`db_read`, `db_read_multi`, `read_symbolic`, `read_symbolic_multi`, `read_tag`,
-    `read_tags`, `get_cpu_state`, `read_identification`, `get_plc_time`, `browse`). No write
+    `read_tags`, `read_values`, `get_cpu_state`, `read_identification`, `get_plc_time`, `browse`). No write
     is ever run again. -/
 def Command.retriedOnDrop : Command → Bool
-  | .read .. | .readMulti .. | .readLids .. | .readLidsMulti .. | .readTag .. | .readTags ..
+  | .read .. | .readMulti .. | .readLids .. | .readLidsMulti .. | .readTag .. | .readTags .. | .readValues ..
   | .cpuState | .identify | .clock | .browse => true
   | _ => false
 
@@ -574,6 +625,23 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
   | .writeTags values => do
     let (session, errors) ← ops.writeTags session values limits
     for error in errors do ops.println (writtenLine error)
+    pure session
+  | .readValues names => do
+    let (session, values) ← ops.readValues session names limits
+    for value in values do ops.println (valueText value)
+    pure session
+  | .copyValue source target => do
+    let (session, values) ← ops.readValues session [source] limits
+    match values with
+    | [value] => do
+      let session ← ops.writeValues session [(target, value)] limits
+      ops.println "ok"
+      pure session
+    | _ => failW s!"no value {source}"
+  | .propertiesOf type block => do
+    let (session, properties) ← ops.readProperties session type block
+    for line in blockPropertiesLines properties do
+      ops.println line
     pure session
   | .setClock nanoseconds => do
     let session ← ops.setClock session nanoseconds

@@ -239,6 +239,15 @@ count, `onePathPerName` and what single names find with s7commplus's `typeinfo.p
 SymbolTree), on random programs with nested types, arrays of every form and names that hold
 `.` or `[`.
 
+### Structs, arrays and blocks below a name
+
+s7commplus's `SymbolTree` walks the same tags level by level. `LeanS7CommPlus.tagsInside_eq`: the
+tags inside a struct, array or block are exactly the ones of the program's list whose name goes on
+from its name, in the same order. `LeanS7CommPlus.findPlace_name`: the place found for a path has that
+name. `LeanS7CommPlus.symbolChildren_names` and `LeanS7CommPlus.symbolLeaves_names` say what one level and
+the leaves below a path are called, and `LeanS7CommPlus.symbolCount_eq` that the count is that of the
+leaves. Fuzz kind `tagpaths` compares all four with s7commplus on random programs.
+
 ### Some data blocks, and a changed program
 
 Modules: `LeanS7CommPlus.Browse`, `LeanS7CommPlus.BrowseAssurance`.
@@ -458,7 +467,8 @@ s7commplus `CommentCollector.resolve()` and `_Resolver` do: a member typed with 
 takes that block's comments, a DB those of the FB or UDT it copies, a block's own comments
 win language by language, blocks are resolved once, a block on the way down is not entered
 again, and the comment and depth limits raise where Python raises. `Resolved.find` is
-`Comments.find()`: a name falls back to the array it is an element of and to its field in
+`Comments.find()`: `Comments.find_language` proves that each language's text comes from the first
+candidate name that has one, and a name falls back to the array it is an element of and to its field in
 every element, dropping the fewest and innermost indexes first
 (`Comments.splitIndexes_example`). Comment maps keep Python's dict order and unique keys
 (`Comments.dictSet_keys_nodup`).
@@ -469,6 +479,19 @@ documents and small limits), collects them as `CommentCollector.add()` would and
 resolved comments, the languages and `find()` and `languages()` answers with s7commplus. The
 generator mutates only with ASCII tokens: a block whose interface the Lean XML reader refuses
 (a name outside ASCII) is left out, which changes the result.
+
+### Tags and blocks from one EXPLORE reply
+
+Module: `LeanS7CommPlus.ExploreTags`. An S7-1200 describes an input, output or memory area and its
+program as XML documents of their own, which s7commplus reads with `tags_from_explore()`,
+`datablocks_from_explore()` and `BlockInterface.from_explore()`. `ExploreTags.firstStream_header`,
+`ExploreTags.firstStream_preferred` and `ExploreTags.standardStream_first` say which stream of the
+reply is read. `ExploreTags.addressParts_bit` and `ExploreTags.addressParts_wide`: an address as TIA
+Portal writes it (`%I0.0`, `%MW102`) gives its area, width, byte and bit back, so two input,
+output or memory tags in different places never share one. `ExploreTags.identTags_spec`: every tag with a direct address is listed, in
+order, and nothing else; `ExploreTags.contentBlocks_mem` says the same of the data blocks. The fuzz
+kinds `identtags`, `areatags`, `blockreply` and `listedblocks` compare them with s7commplus, and
+`integration/fuzz.py` reads the captured M area of an S7-1200 G2 FW V4.1.
 
 ### Comments of the program
 
@@ -555,7 +578,7 @@ Module: `LeanS7CommPlus.TagValues`.
 
 What s7commplus's `read_value()` makes of a tag's raw bytes and `write_value()` sends for a
 value (`s7commplus.values`), for each of its software datatypes: `decodeTagValue` and
-`encodeTagValue`. The Lean client works on raw bytes and does not call them.
+`encodeTagValue`.
 `TagValues.encode_decode`: a written value reads back as itself, whatever the type and the
 declared string length, so two values are never written alike
 (`TagValues.encode_injective`). `TagValues.decode_strict`: reading and writing back gives the
@@ -586,6 +609,28 @@ A DTL becomes a date and time of whole microseconds, so the round trips ask that
 the struct hold no more than that (`DtlsExact`: range, whole microseconds and the date's own
 weekday); `TagStructures.dtlOf_dtlMembers`: a date and time written to a DTL always reads
 back as itself.
+
+### Values by name
+
+Modules: `LeanS7CommPlus.NamedValues`, `LeanS7CommPlus.NamedValuesIO`.
+
+`Client.readValues` and `Client.writeValues` read and write tags, structs and arrays by name, as
+s7commplus's `read_values()` and `write_values()`. `NamedValuesIO.planValue_tags`: a name stands for the
+one tag with it, or for the tags inside it. `NamedValuesIO.encodeValues_ok`: what is written are tags of
+the names asked for, and no tag twice. `NamedValuesIO.encode_assemble`: a value put together from raw
+bytes is written back tag by tag. On the wire, `NamedValuesIO.readValues_ok` proves that every value is
+put together from the answers to its own tags, `NamedValuesIO.writeValues_ok` that only the encoded
+writes are sent, and `NamedValuesIO.writeValues_refused` that a value that does not fit its name sends
+no write at all, whatever the other values are.
+
+### Blocks by name or number
+
+Modules: `LeanS7CommPlus.BlockLookup`, `LeanS7CommPlus.BlockLookupIO`.
+
+`Client.readProperties` takes a block as s7commplus's `block_properties(block, block_type)` does.
+`BlockLookup.findObject_ok` and `BlockLookup.findDataBlock_ok`: the block found has the type and the
+name or number asked for. `BlockLookup.findBlock_ok` and `BlockLookup.readProperties_ok`: at most one
+EXPLORE is sent to look it up, then one of the block found. Fuzz kind `findblock`.
 
 ### The batch loops
 

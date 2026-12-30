@@ -97,6 +97,11 @@ in the Python reference's representation:
 - `tags`: type objects (a count; relation id, size in standard access, vartype list, varname
   list), roots (a count; name, access area, type-info id) and names (a count), as the text of
   every tag, their number, `one` or `many` paths per name, and what each name finds.
+- `tagpaths`: the program of `tags`; per name the tags inside it, one level below it, how many
+  tags it has and which, and what `readValues` reads for it (`tagsInside`, `symbolChildren`,
+  `symbolCount`, `symbolLeaves`, `planValue`);
+- `findblock`: program objects and a block's type and name or number, as its relation id
+  (`findObject`, `findDataBlock`);
 - `wantedblocks`: a data-block list and block names or numbers, as the blocks `wantedBlocks`
   chooses; `typewalk`: a limit, type objects (as for `tags`) and root ids, as the ids
   `exploreTypes` asks for and gives, or `whole` when a type is missing; `typeobject`: a type id
@@ -168,6 +173,14 @@ in the Python reference's representation:
   an EXPLORE reply, as `t` and the hex of the first document s7commplus `find_and_decompress`
   returns, or `none`; a reply whose preset-dictionary stream is cut short is refused
   (`ExploreXml.findAndDecompress`); CONSUMED is always 0.
+- `identtags`: a UTF-8 `<IdentContainer>` document, as `[NAME:TYPE:ADDRESS:LID:BYTE:BIT,...]`, strings
+  in hex, BIT `-` when absent (`ExploreTags.identTags`, s7commplus `parse_ident_container`).
+- `areatags`: a dictionary length (UInt16), the dictionary (none when the length is 0) and the EXPLORE
+  reply of a process area, as `identtags` prints it (`ExploreTags.areaTags`, s7commplus `tags_from_explore`).
+- `blockreply`: the same with a block's EXPLORE reply, as `interface` prints it
+  (`ExploreTags.interfaceFromExplore`, s7commplus `BlockInterface.from_explore`).
+- `listedblocks`: the program's EXPLORE reply, as `[NAME:NUMBER:RID,...]` with names in hex
+  (`ExploreTags.dataBlocks`, s7commplus `datablocks_from_explore`); CONSUMED is always 0 for all four.
 - `gcm24`: not a decoder but the encryption check of `Plcsim.Gcm24.encrypt`: a 16-byte key, a
   16-byte IV and the plaintext, as `CIPHER/TAG` in hex (s7commplus `AesGcm24`); CONSUMED is always 0.
 - `plcsimecho`: a ServerSessionVersion struct value, as the hex of what a PLCSIM session
@@ -296,6 +309,67 @@ def readType (c : Cursor) : Except DecodeError (TypeObject × Cursor) := do
   let (varnames, c) ← decodeVarnameList c
   pure ({ relationId, vartypes := vartypes.elements, varnames := varnames.names, tcomSize := size.toNat }, c)
 
+/-- The types, roots and asked names of a small program. -/
+def readProgram (cursor : Cursor) : Except DecodeError (List TypeObject × List Root × List String) := do
+  let (count, c) ← cursor.readUInt8
+  let (types, c) ← readMany readType count.toNat c
+  let (count, c) ← c.readUInt8
+  let (roots, c) ← readMany (fun c => do
+    let (name, c) ← readLongText c
+    let (area, c) ← c.readUInt32BE
+    let (typeId, c) ← c.readUInt32BE
+    pure ((name, area, typeId), c)) count.toNat c
+  let (count, c) ← c.readUInt8
+  let (names, _) ← readMany readLongText count.toNat c
+  pure (types, roots, names)
+
+/-- Per asked name what `SymbolTree` gives for it as a path: the tags inside it (`tagsInside`),
+    one level below (`symbolChildren`), how many tags (`symbolCount`) and which (`symbolLeaves`). -/
+def tagPathsText (cursor : Cursor) : Except DecodeError String := do
+  let (types, roots, names) ← readProgram cursor
+  let large := types.any (·.vartypes.any (·.offsets.extent.count > 1000))
+  if large || countTags types roots > 1000 then throw (.invalidField 0 "too many tags to list")
+  let hexNames (names : List String) := ",".intercalate (names.map (toHex ·.toUTF8))
+  let orErr (text : Except String String) := match text with | .ok text => text | .error _ => "err"
+  pure (";".intercalate (names.map fun name =>
+    let children := orErr ((symbolChildren types roots name).map fun nodes => ",".intercalate (nodes.map fun node =>
+      let dimensions := "+".intercalate (node.dimensions.map fun (lower, count) => s!"{lower}:{count}")
+      s!"{toHex node.name.toUTF8}/{node.softdatatype}/{dimensions}/{if node.hasChildren then 1 else 0}"))
+    let count := orErr ((symbolCount types roots name).map toString)
+    let leaves := orErr ((symbolLeaves types roots name).map fun tags => hexNames (tags.map (·.name)))
+    let plan := match planValue types roots name with
+      | .ok plan => s!"{if plan.leaf then 1 else 0}:{hexNames (plan.tags.map (·.name))}"
+      | .error _ => "err"
+    "|".intercalate [hexNames ((tagsInside types roots name).map (·.name)), children, count, leaves, plan]))
+
+/-- The relation id of a block by name or number among program objects (`findObject`), or of a
+    data block by name among those listed (`findDataBlock`). -/
+def findBlockText (cursor : Cursor) : Except DecodeError String := do
+  let (count, c) ← cursor.readUInt8
+  let (objects, c) ← readMany (fun c => do
+    let (relationId, c) ← c.readUInt32BE
+    let (classId, c) ← c.readUInt32BE
+    let (name, c) ← readLongText c
+    let (number, c) ← c.readUInt32BE
+    pure (({ relationId, classId, name, language := none, knowhowProtected := false, unlinked := false,
+             number := if number == 0 then none else some number.toNat } : ProgramObject), c)) count.toNat c
+  let (type, c) ← c.readUInt8
+  let (flag, c) ← c.readUInt8
+  let (block, c) ← if flag = 0 then (readLongText c).map fun (name, c) => (BlockName.name name, c)
+    else c.readUInt32BE.map fun (number, c) => (BlockName.number number.toNat, c)
+  c.finish
+  let found : Except String UInt32 := do
+    checkBlockName block
+    match type, block with
+    | 0, .number number => pure (0x8A0E0000 ||| UInt32.ofNat number)
+    | 0, .name name => findDataBlock name ((objects.filter ProgramObject.isDataBlock).map fun (o : ProgramObject) => (o.relationId, o.name, 0))
+    | 1, block => findObject .fb block objects
+    | 2, block => findObject .fc block objects
+    | _, block => findObject .ob block objects
+  match found with
+  | .ok relationId => pure (toString relationId)
+  | .error _ => throw (.invalidField 0 "refused")
+
 /-- The data blocks `wantedBlocks` chooses: the listed blocks (access area, name, number) and
     the wanted ones, each a name (flag 0) or a number (flag 1), both behind a byte count. -/
 def wantedBlocksText (cursor : Cursor) : Except DecodeError String := do
@@ -347,16 +421,7 @@ def typeObjectText (cursor : Cursor) : Except DecodeError String := do
 /-- The tags of a small program (`programTags`), how many there are (`countTags`), whether each
     name has one path (`onePathPerName`), and the tag each asked name finds (`findTag`). -/
 def programTagsText (cursor : Cursor) : Except DecodeError String := do
-  let (count, c) ← cursor.readUInt8
-  let (types, c) ← readMany readType count.toNat c
-  let (count, c) ← c.readUInt8
-  let (roots, c) ← readMany (fun c => do
-    let (name, c) ← readLongText c
-    let (area, c) ← c.readUInt32BE
-    let (typeId, c) ← c.readUInt32BE
-    pure ((name, area, typeId), c)) count.toNat c
-  let (count, c) ← c.readUInt8
-  let (names, _) ← readMany readLongText count.toNat c
+  let (types, roots, names) ← readProgram cursor
   let large := types.any (·.vartypes.any (·.offsets.extent.count > 1000))
   if large || countTags types roots > 5000 then throw (.invalidField 0 "too many tags to list")
   let found := names.map fun name => ((findTag types roots name).map tagText).getD "none"
@@ -625,6 +690,20 @@ end
 def interfaceText (i : BlockInterface.Interface) : String :=
   "[" ++ String.join (i.members.map memberText) ++ "];" ++ ((i.source.map strHex).getD "-") ++ ";" ++
     ((i.kind.map strHex).getD "-") ++ ";" ++ ",".intercalate (i.references.map strHex)
+
+def areaTagsText (tags : List ExploreTags.AreaTag) : String :=
+  "[" ++ ",".intercalate (tags.map fun t => ":".intercalate [strHex t.name, strHex t.dataType, strHex t.address,
+    toString t.lid, toString t.byteOffset, (t.bitOffset.map toString).getD "-"]) ++ "]"
+
+/-- A dictionary length, the dictionary (none when the length is 0) and a reply. -/
+def readDictionary (data : ByteArray) : Except DecodeError (List ByteArray × ByteArray) := do
+  let (n, _) ← ({ data } : Cursor).readUInt16BE
+  if 2 + n.toNat > data.size then throw (.invalidField 0 "dictionary length")
+  pure (if n == 0 then [] else [data.extract 2 (2 + n.toNat)], data.extract (2 + n.toNat) data.size)
+
+def orInvalid {α : Type} : Except String α → Except DecodeError α
+  | .ok a => .ok a
+  | .error message => .error (.invalidField 0 message)
 
 def readUtf8 (data : ByteArray) : Except DecodeError String :=
   match String.fromUTF8? data with
@@ -908,6 +987,17 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       | .ok none => pure ("none", 0)
       | .ok (some text) => pure ("t" ++ toHex text.toUTF8, 0)
       | .error message => throw (.invalidField 0 message)
+    | "identtags" => do
+      pure (areaTagsText (← orInvalid (ExploreTags.identTags (← readUtf8 data))), 0)
+    | "areatags" => do
+      let (dictionaries, reply) ← readDictionary data
+      pure (areaTagsText (← orInvalid (ExploreTags.areaTags dictionaries reply)), 0)
+    | "blockreply" => do
+      let (dictionaries, reply) ← readDictionary data
+      pure (interfaceText (← orInvalid (ExploreTags.interfaceFromExplore dictionaries reply)), 0)
+    | "listedblocks" => do
+      let blocks ← orInvalid (ExploreTags.dataBlocks data)
+      pure ("[" ++ ",".intercalate (blocks.map fun b => s!"{strHex b.name}:{b.number}:{b.rid}") ++ "]", 0)
     | "gcm24" => do
       if data.size < 32 then throw (.invalidField 0 "key and IV")
       let (cipher, tag) := Plcsim.Gcm24.encrypt (data.extract 0 16) (data.extract 16 32) (data.extract 32 data.size)
@@ -1067,6 +1157,8 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       | some parts => pure (String.join (parts.map fun (name, part) => name ++ "=" ++ treeText part ++ ";") ++ "end", 0)
       | none => throw (.invalidField 0 "refused")
     | "tags" => do pure (← programTagsText cursor, 0)
+    | "tagpaths" => do pure (← tagPathsText cursor, 0)
+    | "findblock" => do pure (← findBlockText cursor, 0)
     | "wantedblocks" => do pure (← wantedBlocksText cursor, 0)
     | "typewalk" => do pure (← typeWalkText cursor, 0)
     | "typeobject" => do pure (← typeObjectText cursor, 0)

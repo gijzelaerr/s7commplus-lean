@@ -427,6 +427,22 @@ def goesOn (start name : List Char) : Bool :=
   | some (c :: _) => c == '.' || c == '['
   | _ => false
 
+/-- The readable tags at or below a place whose name goes on from `path`
+    (`SymbolTree._inside`). It looks only where the path leads. -/
+def tagsInsideBelow (types : List TypeObject) (path : List Char) : Nat → Place → List Tag
+  | 0, _ => []
+  | fuel + 1, place =>
+    let name := place.name.toList
+    if goesOn path name then tagsBelow types (fuel + 1) place
+    else if path == name || goesOn name path then
+      (place.children types).flatMap (tagsInsideBelow types path fuel)
+    else []
+
+/-- The readable tags inside the struct or array named `path`: those whose name goes on from it
+    with a `.` or a `[`, in the program's order (`SymbolCatalog.members`). -/
+def tagsInside (types : List TypeObject) (roots : List Root) (path : String) : List Tag :=
+  roots.flatMap fun root => tagsInsideBelow types path.toList (treeDepth types) (Root.place root)
+
 /-- Whether two siblings share a name, or one's name goes on from another's (`_names_meet`). -/
 def namesMeet : List String → Bool
   | [] => false
@@ -453,6 +469,79 @@ def namesApart (types : List TypeObject) : Nat → Node → Bool
 def onePathPerName (types : List TypeObject) (roots : List Root) : Bool :=
   !namesMeet (roots.map (·.1)) &&
     roots.all fun (_, _, typeId) => namesApart types (treeDepth types) (.root typeId)
+
+/-- Whether `rest` lies at a place: the first place at or below one whose name goes on from the
+    place's with `rest` (`SymbolTree._match` without `readable`). A struct's or an array's own
+    name finds it before anything below it. -/
+def findPlaceBelow (types : List TypeObject) : Nat → Place → List Char → Option Place
+  | 0, _, _ => none
+  | fuel + 1, place, rest =>
+    if rest.isEmpty then some place
+    else match memberType types place.node with
+    | some type =>
+      type.members.findSome? fun (element, name) =>
+        match dropStart ('.' :: name.toList) rest with
+        | some more =>
+          if partEnds more then findPlaceBelow types fuel (place.member element name) more else none
+        | none => none
+    | none =>
+      match place.node with
+      | .member element =>
+        match itemNamed element.offsets.extent rest with
+        | some (position, more) => findPlaceBelow types fuel (place.item types element position) more
+        | none => none
+      | _ => none
+
+/-- The first place of a program with this name (`SymbolTree._locate`). -/
+def findPlace (types : List TypeObject) (roots : List Root) (path : String) : Option Place :=
+  roots.findSome? fun root =>
+    match dropStart root.1.toList path.toList with
+    | some rest => findPlaceBelow types (treeDepth types + 1) (Root.place root) rest
+    | none => none
+
+/-- One node as `SymbolTree.children` lists it (`SymbolNode`): its name, software datatype, own
+    array dimensions, and whether something lies below it. -/
+structure SymbolNode where
+  name : String
+  softdatatype : UInt8
+  dimensions : List (Int × Nat)
+  hasChildren : Bool
+  deriving DecidableEq, Repr
+
+def Place.symbolNode (types : List TypeObject) (place : Place) : SymbolNode where
+  name := place.name
+  softdatatype := match place.node with
+    | .root _ => 0
+    | .member element | .item element _ => element.softdatatype
+  dimensions := match place.node with
+    | .member element => element.offsets.extent.dimensions
+    | _ => []
+  hasChildren := !(place.children types).isEmpty
+
+/-- One level below `path`: the roots for the empty path, else the members of a root, struct or
+    struct-array element (`SymbolTree.children`). An unknown path and an array are errors. -/
+def symbolChildren (types : List TypeObject) (roots : List Root) (path : String) : Except String (List SymbolNode) :=
+  if path.isEmpty then .ok (roots.map fun root => (Root.place root).symbolNode types)
+  else match findPlace types roots path with
+    | none => .error s!"no tag, struct or array {path}"
+    | some place =>
+      if elementCount place.node ≠ 0 then .error s!"{path} is an array: name one of its elements"
+      else .ok ((place.children types).map (Place.symbolNode types))
+
+/-- How many readable tags lie at or below `path`, in the whole program for the empty path,
+    without expanding arrays (`SymbolTree.count`). -/
+def symbolCount (types : List TypeObject) (roots : List Root) (path : String) : Except String Nat :=
+  if path.isEmpty then .ok (countTags types roots)
+  else match findPlace types roots path with
+    | none => .error s!"no tag, struct or array {path}"
+    | some place => .ok (countBelow types (treeDepth types) place.node)
+
+/-- The readable tags at or below `path` (`SymbolTree.iter_leaves`). -/
+def symbolLeaves (types : List TypeObject) (roots : List Root) (path : String) : Except String (List Tag) :=
+  if path.isEmpty then .ok (programTags types roots)
+  else match findPlace types roots path with
+    | none => .error s!"no tag, struct or array {path}"
+    | some place => .ok (tagsBelow types (treeDepth types) place)
 
 /-- The tag with this name, when it is the only one: s7commplus's tag catalog refuses a
     program in which two tags share a name. -/

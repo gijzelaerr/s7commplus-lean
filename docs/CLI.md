@@ -19,6 +19,7 @@ Connection options, before the host:
 - `--test-key2 HEX` uses a given key2 instead of a random one; it exists for the
   emulator, which holds a configured session key.
 - `--renew` renews the SessionKey before running the command.
+- `--session-role N` asks for a ServerSession.Role at connect, as s7commplus's `session_role`; without it none is asked for.
 - `--emulator` selects the emulator's reply IntegrityId layout instead of a controller's.
 
 Commands:
@@ -28,6 +29,9 @@ Commands:
 | `read DB START SIZE`, `write DB START HEX` | Absolute data-block access (standard-access blocks only) |
 | `read-lids AREA LID...` | Read one variable by access area and LID path; a data block's area is `0x8A0E0000` plus its number. Reaches optimized blocks |
 | `read-tag BLOCK.TAG` | Read by name, such as `Motor.Speeds[3]` or `Grid[1,0]`, resolved through the type information |
+| `read-values NAME...` | Tags, structs and arrays by name, decoded: one line per name, a struct as `{.member=value;...}`, an array as `[value;...]`, as s7commplus `read_values()` puts them together |
+| `copy-value SOURCE TARGET` | Read one value and write it to another tag, struct or array of the same shape |
+| `properties DB\|FB\|FC\|OB BLOCK` | The properties of a block given by name or number, as s7commplus `block_properties()` |
 | `read-multi DB:START:SIZE...`, `write-multi DB:START:HEX...`, `read-lids-multi AREA:LID:LID...`, `write-lids-multi AREA:LID:LID=HEX...`, `read-tags BLOCK.TAG...` | Several items in as few requests as the limits allow, one line per item: the value, `ok` or `error 0xCODE`. `--max-items N` and `--max-request-bytes N` change the limits (0 turns one off) |
 | `browse` | The data blocks, by number and name |
 | `program-objects` | Every object of the program, children before their parent: `RID CLASS NUMBER LANGUAGE KNOWHOW UNLINKED NAME` (`-` for an absent number or language), as s7commplus `program_objects()` lists them |

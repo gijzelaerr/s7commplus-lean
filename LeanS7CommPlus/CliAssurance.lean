@@ -27,7 +27,7 @@ namespace Cli
 
 /-- Whether a command writes to the controller or changes its clock or operating state. -/
 def Command.changesController : Command → Bool
-  | .write .. | .writeMulti .. | .writeLidsMulti .. | .writeTags .. | .setClock .. | .setOperatingState .. => true
+  | .write .. | .writeMulti .. | .writeLidsMulti .. | .writeTags .. | .copyValue .. | .setClock .. | .setOperatingState .. => true
   | _ => false
 
 section
@@ -102,6 +102,9 @@ theorem runCommand_withoutControl {σ : Type} {m : Type → Type} [Monad m] [Mon
   | readTag tag =>
     simp only [runCommandW, SessionOps.readTag, SessionOps.resolveTagLeaves,
       CliOps.withoutControl, leafRoots_withoutControl]
+    rfl
+  | readValues names =>
+    simp only [runCommandW, SessionOps.readValues, SessionOps.planValues, CliOps.withoutControl, leafRoots_withoutControl]
     rfl
   | subscribe count variables =>
     simp only [runCommandW, receiveNotifications_withoutControl]

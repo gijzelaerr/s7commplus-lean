@@ -185,6 +185,20 @@ def program_object_checks(port: int, sessionkey: bool) -> None:
     ]
     expect(lines == python, f"program-objects agrees with program_objects(): {lines!r} {python!r}")
     PLAIN_OBJECTS[:] = lines
+    # properties: a block by its name or number is the block block-properties gives by its relation id
+    kinds = {2574: "DB", 2578: "FB", 2579: "FC", 2647: "OB"}
+    found = [o for o in objects if o.class_id in kinds]
+    expect(len(found) >= 2, f"the emulator lists blocks: {lines!r}")
+    for o in found:
+        by_id = cli(port, "block-properties", f"0x{o.rid:X}")
+        for block in (o.name, *([] if o.block_number is None else [str(o.block_number)])):
+            by_name = cli(port, "properties", kinds[o.class_id], block)
+            expect(
+                (by_name.returncode, by_name.stdout) == (by_id.returncode, by_id.stdout),
+                f"properties {kinds[o.class_id]} {block}: {by_name.stdout!r} {by_name.stderr!r} {by_id.stdout!r} {by_id.stderr!r}",
+            )
+    nothing = cli(port, "properties", "FB", "No such block")
+    expect(nothing.returncode == 1 and "No FB named No such block" in nothing.stderr, f"an unknown block: {nothing.stderr!r}")
 
 
 def ident_es_checks(port: int) -> None:
@@ -343,6 +357,9 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"browse: {browse.stdout!r}")
+        role = cli(port, "browse", flags=("--session-role", "2"))
+        expect(role.returncode == 0 and role.stdout == browse.stdout, f"browse with a session role: {role.stdout!r} {role.stderr!r}")
+        expect(cli(port, "browse", flags=("--session-role", "4294967296")).returncode == 2, "a session role is a UInt32")
         # cpu-state: the emulator's theCPUexecUnit carries the operating-state struct (RUN).
         state = cli(port, "cpu-state")
         expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"cpu-state: {state.stdout!r} {state.stderr!r}")

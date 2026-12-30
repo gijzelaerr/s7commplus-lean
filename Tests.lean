@@ -915,6 +915,7 @@ def testSessionRequests : IO Unit := do
   -- It also asked for ServerSession.Role 1 (`a3822b000401`), which this client leaves out.
   let withoutRole := (createHex.replace "a3822b000401" "").replace "720100b0" "720100aa"
   check (toHex (← frameOf afterInitSsl .createObject) == withoutRole) "CreateObject frame"
+  check (toHex (← frameOf { afterInitSsl with role := some 1 } .createObject) == createHex) "CreateObject frame asking for role 1"
   check (Session.initial.send .createObject).isSome "CreateObject without InitSSL"
   let created : Session := { phase := .created, sessionId := 1, sequence := 2 }
   check (toHex (← frameOf created (.setupSession (hexBytes "000401"))) ==
@@ -2951,6 +2952,37 @@ def testTags : IO Unit := do
   check (tags.all fun tag => (resolveTag types roots tag.name).toOption == some tag) "every tag resolves to itself"
   check (decide (TypesRegular types)) "the test types meet the theorems' condition"
   check (accessSequence 0x8a0e005a [32, 1, 1, 11] == "8A0E005A.20.1.1.B") "access sequence in hex"
+  -- structs and arrays as paths
+  check ((tagsInside types roots "DB.1.Items[2]").length == 12 && (tagsInside types roots "DB.1.Items").length == 24 &&
+    tagsInside types roots "DB.1" == tags && (tagsInside types roots "DB.1.Item").isEmpty &&
+    (tagsInside types roots "DB.1.Items[2].Counter").isEmpty) "the tags inside a struct, an array and a block"
+  let below (path : String) : Option (List (String × Bool)) :=
+    (symbolChildren types roots path).toOption.map (·.map fun node => (node.name, node.hasChildren))
+  check (below "" == some [("DB.1", true)] && below "DB.1" == some [("DB.1.Dints", true), ("DB.1.Bools", true), ("DB.1.Items", true)])
+    "one level below a program and a block"
+  check (below "DB.1.Items" == none && (below "DB.1.Items[1]").map (·.length) == some 12 && below "DB.1.Dints[-2]" == some [])
+    "an array is no path, its element is one"
+  check ((symbolCount types roots "DB.1.Items").toOption == some 24 && (symbolCount types roots "DB.1.Items[3]").toOption == none)
+    "tags counted below a path"
+  check ((symbolLeaves types roots "DB.1.Dints[1]").toOption.map (·.map (·.name)) == some ["DB.1.Dints[1]"]) "a tag is its own leaf"
+  -- values by name
+  let plan (name : String) : Option ValuePlan := (planValue types roots name).toOption
+  check ((plan "DB.1.Nope").isNone && (plan "DB.1.Dints[3]").isNone) "no value for an unknown name"
+  match plan "DB.1.Dints", plan "DB.1.Items[1].Counter" with
+  | some array, some counter =>
+    check (!array.leaf && array.tags.length == 5 && counter.leaf) "an array and a tag"
+    let raws := (List.range 5).map fun i => [0, 0, 0, UInt8.ofNat i]
+    match array.assemble raws with
+    | some value =>
+      check ((array.encode value).map (·.map (·.2)) == some raws) "an array is written back as it was read"
+      check ((encodeValues [array] [value]).toOption.map (·.length) == some 5) "one write per element"
+      check ((encodeValues [array, array] [value, value]).toOption.isNone) "no tag is written twice"
+      check ((encodeValues [counter] [value]).toOption.isNone) "an array is no value of a tag"
+    | none => check false "an array of five DINTs"
+  | _, _ => check false "names of values"
+  check (valueBlocks [(1, "DB", 1), (2, "DB.a", 2), (3, "DBx", 3)] ["DB.a.b"] == [(1, "DB", 1), (2, "DB.a", 2)] &&
+    valueBlocks [(1, "DB", 1), (2, "DB.a", 2), (3, "DBx", 3)] ["DB"] == [(1, "DB", 1), (2, "DB.a", 2)])
+    "the blocks that can hold a name or something inside it"
   -- names that hold a `.` or `[`: found as long as only one path gives them
   let int (lid : UInt32) := testElement lid 5 8 (zeros 4)
   let part : TypeObject := { relationId := 80, vartypes := [int 1], varnames := ["b".toUTF8] }
@@ -3536,6 +3568,46 @@ def testLifecycle : IO Unit := do
     [(7, [subscriptionItem (0x8A0E0001, [3])], 20)]) "clear remembers items and cycle for resubscribe"
   IO.println "lifecycle: ok"
 
+/-- s7commplus tests/test_tag_browser.py: a process area's tags and a program's data blocks. -/
+def testExploreTags : IO Unit := do
+  let ident (name lid simple attributes : String) : String :=
+    s!"<Ident Name=\"{name}\" Scope=\"Global\" LID=\"{lid}\"><SimpleType>{simple}</SimpleType>" ++
+      s!"<Access SubClass=\"SimpleAccess\"><SimpleAccess {attributes} /></Access></Ident>"
+  let container (idents : String) : String := s!"<IdentContainer>{idents}</IdentContainer>"
+  let text := container (ident "input_1" "10" "Bool" "BitNumber=\"0\" ByteNumber=\"0\" Width=\"Bit\" Range=\"Input\"" ++
+    ident "mtag_word" "13" "Word" "ByteNumber=\"102\" Width=\"Word\" Range=\"Memory\"" ++ "<Ident Name=\"no address\" LID=\"x\"/>")
+  check ((ExploreTags.identTags text).toOption == some [⟨"input_1", "Bool", "%I0.0", 10, 0, some 0⟩,
+    ⟨"mtag_word", "Word", "%MW102", 13, 102, none⟩]) "the tags of a process area"
+  check (ExploreTags.identTags (container (ident "a" "x" "Bool" "ByteNumber=\"1\""))).toOption.isNone "a LID that is no number"
+  check (ExploreTags.identTags "<IdentContainer>").toOption.isNone "a cut document"
+  check (ExploreTags.addressParts "%QD8" == some ('Q', some 'D', 8, none) &&
+    ExploreTags.addressParts "%M3.7" == some ('M', none, 3, some 7) && (ExploreTags.addressParts "I0.0").isNone) "addresses read back"
+  let header := [0x78, 0x7d, 0xce, 0x9b, 0x82, 0x1b].map UInt8.ofNat
+  check ((ExploreTags.areaTags [] (ByteArray.mk #[1, 2, 3])).toOption == some [] &&
+    (ExploreTags.areaTags [] (ByteArray.mk header.toArray)).toOption.isNone) "no stream, and one that needs its dictionary"
+  check ((ExploreTags.interfaceFromExplore [] (ByteArray.mk header.toArray)).toOption.map (·.members.length) == some 0)
+    "a reply without an interface"
+  let listed := "<PlcContentInfo><Entity Id=\"Block\" Rid=\"2316173337\"><Header Name=\"Data_block_1\" Number=\"25\" Type=\"DB\" />" ++
+    "</Entity><Entity Id=\"Block\" Rid=\"2316435466\"><Header Name=\"FB_1\" Number=\"10\" Type=\"FB\" /></Entity></PlcContentInfo>"
+  let stream := ByteArray.mk #[0, 1, 0x78, 0x20, 0x78, 0xda] ++ Inflate.storedBlock listed.toUTF8 ++ ByteArray.mk #[0xff, 0]
+  check ((ExploreTags.dataBlocks stream).toOption == some [⟨"Data_block_1", 25, 2316173337⟩]) "the data blocks of a program"
+  check ((ExploreTags.dataBlocks (stream.extract 0 60)).toOption.isNone && (ExploreTags.dataBlocks .empty).toOption == some [])
+    "a block list cut short, and none"
+
+/-- Blocks by name or number (s7commplus `_block_rid`). -/
+def testBlockLookup : IO Unit := do
+  let object (rid cls : UInt32) (name : String) (number : Option Nat) : ProgramObject :=
+    { relationId := rid, classId := cls, name, language := none, knowhowProtected := false, unlinked := false, number }
+  let some fb := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) == some "FB" | check false "an FB class"
+  let some fc := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) == some "FC" | check false "an FC class"
+  let objects := [object 1 (UInt32.ofNat fc) "Pump" (some 4), object 2 (UInt32.ofNat fb) "Pump" none, object 3 (UInt32.ofNat fb) "Fan" (some 4)]
+  check ((findObject .fb (.name "Pump") objects).toOption == some 2 && (findObject .fb (.number 4) objects).toOption == some 3 &&
+    (findObject .fc (.number 4) objects).toOption == some 1) "a block of its type"
+  check ((findObject .ob (.number 4) objects).toOption == none && (findObject .fb (.name "Valve") objects).toOption == none)
+    "a block that is not there"
+  check ((findDataBlock "B" [(7, "A", 1), (8, "B", 2)]).toOption == some 8 && (findDataBlock "C" [(7, "A", 1)]).toOption == none)
+    "a data block by name"
+
 def testExploreXml : IO Unit := do
   let doc := "<a>hi</a>".toUTF8
   let stored := ByteArray.mk #[0x01, 0x09, 0x00, 0xf6, 0xff] ++ doc
@@ -3727,6 +3799,8 @@ def main : IO Unit := do
   testIdentEs
   testProgramObjects
   testExploreXml
+  testExploreTags
+  testBlockLookup
   testLifecycle
   testPlcsim
   IO.println "All s7commplus-lean tests passed."

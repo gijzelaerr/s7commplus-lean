@@ -93,6 +93,8 @@ structure ConnectParameters where
   port : UInt16
   timeoutMs : Option Nat
   mode : ConnectMode
+  /-- The ServerSession.Role asked for (s7commplus `session_role`). -/
+  role : Option UInt32 := none
 
 structure Client where
   connection : Transport.Connection
@@ -477,9 +479,9 @@ end Wire
     announces TLS, and a CPU 1511-1 PN FW V2.9.9 ends a session that sent it without
     starting TLS (see `LeanS7CommPlus.Session`). -/
 def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (peer : PeerProfile := .controller) : IO (Client × CreateObjectReply) := do
+    (peer : PeerProfile := .controller) (role : Option UInt32 := none) : IO (Client × CreateObjectReply) := do
   let connection ← connectTransport host port timeoutMs
-  let client : Client := { connection, session := Session.initial, timeoutMs, peer }
+  let client : Client := { connection, session := { Session.initial with role }, timeoutMs, peer }
   client.createW client.ioWire
 
 /-- ServerSession.Roles (attribute 305) of the CreateObject reply (s7commplus
@@ -505,11 +507,12 @@ def Client.checkSetupReply (setupReply : ByteArray) : IO Unit :=
   orFailTextW (setupReplyAccepted setupReply)
 
 /-- Connect and open a plain V1 session: CreateObject, SetupSession. -/
-def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := some 5000) : IO Client := do
+def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := some 5000)
+    (role : Option UInt32 := none) : IO Client := do
   let connection ← connectTransport host port timeoutMs
-  let client : Client := { connection, session := Session.initial, timeoutMs }
+  let client : Client := { connection, session := { Session.initial with role }, timeoutMs }
   let client ← client.openPlainW client.ioWire
-  pure { client with parameters := some { host, port, timeoutMs, mode := .plain } }
+  pure { client with parameters := some { host, port, timeoutMs, mode := .plain, role } }
 
 /-- What the client makes of the reply to its RenewSessionKey request, sent sealed under the
     keys `before` as `header` with the session `sent` and keys `keyed` after it: the reply
@@ -782,21 +785,23 @@ def Client.openWithCandidatesW {m : Type → Type} [Monad m] [MonadExcept IO.Err
 /-- `ProbeOps` on real connections to `host`. Closing ignores a failure, since the
     connection is given up anyway. -/
 def Client.ioProbeOps (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) : ProbeOps IO where
-  create := Client.create host port timeoutMs peer
+    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile)
+    (role : Option UInt32 := none) : ProbeOps IO where
+  create := Client.create host port timeoutMs peer role
   close client := try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
   openKey client reply challenge fingerprint := client.openSessionKey reply challenge fingerprint testKey2 password
 
 /-- Open a session with each candidate key in turn, a fresh connection for every one
     after the first, until a controller accepts one (`Client.openWithCandidatesW`). -/
 def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) :
-    Client → CreateObjectReply → List String → IO Client :=
-  Client.openWithCandidatesW (Client.ioProbeOps host port timeoutMs testKey2 password peer)
+    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile)
+    (role : Option UInt32 := none) : Client → CreateObjectReply → List String → IO Client :=
+  Client.openWithCandidatesW (Client.ioProbeOps host port timeoutMs testKey2 password peer role)
 
 def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArray)
-    (password : Option String) (timeoutMs : Option Nat) (peer : PeerProfile) : IO Client := do
-  let (client, reply) ← Client.create host port timeoutMs peer
+    (password : Option String) (timeoutMs : Option Nat) (peer : PeerProfile)
+    (role : Option UInt32 := none) : IO Client := do
+  let (client, reply) ← Client.create host port timeoutMs peer role
   let some challenge := reply.challenge
     | throw <| IO.userError "the controller sends no session challenge"
   if challenge.size < 18 then
@@ -810,10 +815,10 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
     -- keys on fresh sessions, as s7commplus does, and the S7-1200 keys for a CPU 1215C on FW
     -- V4.0, which advertises none either (gijzelaerr/s7commplus-python#335).
     if namesS71500 reply.serverSessionVersion then
-      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
+      Client.openWithCandidates host port timeoutMs testKey2 password peer role client reply
         (familyFingerprints .s71500)
     else if blobKeySigns reply then
-      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
+      Client.openWithCandidates host port timeoutMs testKey2 password peer role client reply
         (familyFingerprints .s71200)
     else
       throw <| IO.userError "the controller advertises no public-key fingerprint"
@@ -821,9 +826,9 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
 /-- Open a V1 SessionKey session, legitimated with `password` when one is given. -/
 def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
     (password : Option String := none) (timeoutMs : Option Nat := some 5000)
-    (peer : PeerProfile := .controller) : IO Client := do
-  let client ← Client.openKeyed host port testKey2 password timeoutMs peer
-  pure { client with parameters := some { host, port, timeoutMs, mode := .sessionKey testKey2 password } }
+    (peer : PeerProfile := .controller) (role : Option UInt32 := none) : IO Client := do
+  let client ← Client.openKeyed host port testKey2 password timeoutMs peer role
+  pure { client with parameters := some { host, port, timeoutMs, mode := .sessionKey testKey2 password, role } }
 
 /-- What a client keeps when it reconnects as `fresh`: its settings, and the data
     subscriptions as ones to create again. -/
@@ -843,9 +848,10 @@ def Client.reconnect (client : Client) : IO Client := do
   let some parameters := client.parameters | throw <| IO.userError "not connected"
   try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
   let fresh ← match parameters.mode with
-    | .plain => Client.connect parameters.host parameters.port parameters.timeoutMs
+    | .plain => Client.connect parameters.host parameters.port parameters.timeoutMs parameters.role
     | .sessionKey testKey2 password =>
       Client.connectSessionKey parameters.host parameters.port testKey2 password parameters.timeoutMs client.peer
+        parameters.role
   pure (client.carryOver fresh)
 
 /-- Renew the session key under the old one: read a fresh challenge, build a new blob

@@ -33,11 +33,11 @@ def parseCredentials : List String → Option String → Option String →
   | rest, password, user => some (password, user, rest)
 
 def run (check : CertificateCheck) (password : Option String) (user : String) (peer : PeerProfile)
-    (limits : BatchLimits) (autoReconnect : Bool) (host : String) (port : Nat)
+    (limits : BatchLimits) (role : Option UInt32) (autoReconnect : Bool) (host : String) (port : Nat)
     (commands : List Command) : IO UInt32 := do
   try
     let (client, description, report) ← TlsClient.connect host (UInt16.ofNat port) check (password := password)
-      (user := user) (peer := peer)
+      (user := user) (peer := peer) (role := role)
     IO.eprintln s!"connected over {description}"
     if password.isSome then
       match report with
@@ -73,10 +73,11 @@ def main (args : List String) : IO UInt32 := do
   let autoReconnect := rest.contains "--auto-reconnect"
   let rest := rest.filter (· != "--auto-reconnect")
   let some (limits, rest) := parseLimits rest | do IO.eprintln usage; return 2
+  let some (role, rest) := parseSessionRole rest | do IO.eprintln usage; return 2
   if let .insecure := check then IO.eprintln "warning: --insecure accepts any certificate"
   match rest with
   | host :: portText :: commandArgs =>
     match portText.toNat?, parseCommands commandArgs with
-    | some port, some commands => run check password (user.getD "") peer limits autoReconnect host port commands
+    | some port, some commands => run check password (user.getD "") peer limits role autoReconnect host port commands
     | _, _ => do IO.eprintln usage; return 2
   | _ => do IO.eprintln usage; return 2

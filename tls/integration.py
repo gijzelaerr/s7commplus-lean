@@ -109,7 +109,7 @@ RAW = bytes.fromhex("0d03ff38ff9c012c006400c8000b000c000d00150016001708056669727
 # LID path after the DB, type, byte and bit offset, as TIA Portal shows them for that DB.
 SYMBOLS = {
     **{(0x28, i): ("Bool", 926 + i // 8, i % 8) for i in range(10)},
-    (0x29, 0): ("Int", 928, 0),
+    **{(0x29, i): ("Int", 928 + 2 * i, 0) for i in range(5)},
     (0x2D,): ("Int", 974, 0),
 }
 
@@ -432,6 +432,22 @@ def symbolic(check: list[str], port: int, server: S7CommPlusServer) -> None:
     db.data[926] = RAW[0]
     too_large = cli(check, port, "read-multi", "1:0:4", options=("--emulator", "--max-request-bytes", "50"))
     expect(too_large.returncode == 1 and "alone needs" in too_large.stderr, "an item too large for --max-request-bytes is refused", too_large)
+    values = cli(check, port, "read-values", "DB41.aInt", "DB41.aBool", "DB41.aInt[0]", options=("--emulator", "--max-items", "4"))
+    expect(
+        values.returncode == 0
+        and values.stdout.splitlines() == ["[-200;-100;300;100;200;]", "[1;0;1;1;0;0;0;0;1;1;]", "300"],
+        "read-values reads arrays and a tag",
+        values,
+    )
+    copied = cli(check, port, "copy-value", "DB41.aInt[1]", "DB41.aAfter2d", options=("--emulator",))
+    expect(copied.returncode == 0 and bytes(db.data)[974:976].hex() == "0064", "copy-value writes a tag", copied)
+    db.data[974:976] = b"\x77\x77"
+    before = bytes(db.data)
+    for target in ("DB41.aBool", "DB41.aAfter2d", "DB41.nothing"):
+        misfit = cli(check, port, "copy-value", "DB41.aInt", target, options=("--emulator",))
+        expect(misfit.returncode == 1 and bytes(db.data) == before, f"copy-value of an array to {target} writes nothing", misfit)
+    same = cli(check, port, "copy-value", "DB41.aInt", "DB41.aInt", options=("--emulator",))
+    expect(same.returncode == 0 and bytes(db.data) == before, "an array that was read is written back", same)
     unknown = cli(check, port, "read-tag", "DB41.nothing", options=("--emulator",))
     expect(unknown.returncode == 1, "read-tag of an unknown name fails", unknown)
 

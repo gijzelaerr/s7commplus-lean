@@ -33,7 +33,7 @@ CORPUS = ROOT / "conformance" / "v1"
 DECODE = CORPUS / "decode.json"
 MANIFEST = CORPUS / "MANIFEST.json"
 
-CORPUS_VERSION = "1.4.0"
+CORPUS_VERSION = "1.5.0"
 MUTATIONS_PER_SEED = 24
 # Truncations of long seeds are taken at this many evenly spaced lengths, plus the last
 # byte off, so that the alarm and type-information seeds do not dominate the corpus.

@@ -590,6 +590,194 @@ theorem meet_of_append : ∀ {a b r s : List Char}, partEnds r = true → partEn
     | nil => simp
     | cons c m => exact .inr (.inr (goesOn_of_append (by simpa [partEnds] using hs) (by simp)))
 
+/-! ## Inside a struct or array -/
+
+theorem goesOn_iff {start name : List Char} :
+    goesOn start name = true ↔ ∃ rest, rest ≠ [] ∧ partEnds rest = true ∧ name = start ++ rest := by
+  constructor
+  · intro h
+    unfold goesOn at h
+    split at h
+    · rename_i c rest hd
+      exact ⟨c :: rest, by simp, by simpa [partEnds] using h, dropStart_some hd⟩
+    · cases h
+  · rintro ⟨rest, hne, hp, rfl⟩
+    exact goesOn_of_append hp hne
+
+theorem goesOn_append {start name rest : List Char} (h : goesOn start name = true) :
+    goesOn start (name ++ rest) = true := by
+  obtain ⟨m, hne, hp, rfl⟩ := goesOn_iff.mp h
+  refine goesOn_iff.mpr ⟨m ++ rest, by simp [hne], ?_, by simp⟩
+  cases m with
+  | nil => exact absurd rfl hne
+  | cons c m => simpa [partEnds] using hp
+
+/-- Looking only where the path leads gives every tag inside it: at or below a place, exactly the
+    tags whose name goes on from the path. -/
+theorem tagsInsideBelow_eq (types : List TypeObject) (path : List Char) : ∀ (fuel : Nat) (place : Place),
+    tagsInsideBelow types path fuel place = (tagsBelow types fuel place).filter (goesOn path ·.name.toList)
+  | 0, _ => by simp [tagsInsideBelow, tagsBelow]
+  | fuel + 1, place => by
+    unfold tagsInsideBelow
+    simp only
+    split
+    · rename_i h
+      rw [eq_comm, List.filter_eq_self]
+      intro tag ht
+      obtain ⟨rest, hn, -⟩ := tagsBelow_name types _ _ tag ht
+      rw [hn]
+      exact goesOn_append h
+    · rename_i hout
+      split
+      · rename_i hon
+        rw [show tagsBelow types (fuel + 1) place = match place.children types with
+          | [] => place.tag.toList
+          | children => children.flatMap (tagsBelow types fuel) from rfl]
+        have hchildren : ∀ children : List Place, children.flatMap (tagsInsideBelow types path fuel) =
+            (children.flatMap (tagsBelow types fuel)).filter (goesOn path ·.name.toList) := by
+          intro children
+          rw [List.filter_flatMap]
+          congr 1
+          funext child
+          exact tagsInsideBelow_eq types path fuel child
+        split
+        · rename_i hnil
+          rw [hnil, eq_comm]
+          simp only [List.flatMap_nil, List.filter_eq_nil_iff]
+          intro tag ht hgo
+          rw [tag_name (Option.mem_toList.mp ht)] at hgo
+          exact hout hgo
+        · exact hchildren _
+      · rename_i hon
+        rw [eq_comm, List.filter_eq_nil_iff]
+        intro tag ht hgo
+        obtain ⟨rest, hn, hp⟩ := tagsBelow_name types _ _ tag ht
+        obtain ⟨more, -, hm, he⟩ := goesOn_iff.mp hgo
+        rcases meet_of_append hp hm (hn.symm.trans he) with h | h | h
+        · exact hon (by simp [h])
+        · exact hon (by simp [h])
+        · exact hout h
+
+/-- **The tags inside a struct or array** are exactly the program's tags whose name goes on from
+    its name with a `.` or a `[`, in the program's order. -/
+theorem tagsInside_eq (types : List TypeObject) (roots : List Root) (path : String) :
+    tagsInside types roots path = (programTags types roots).filter (goesOn path.toList ·.name.toList) := by
+  unfold tagsInside programTags
+  rw [List.filter_flatMap]
+  congr 1
+  funext root
+  exact tagsInsideBelow_eq types _ _ _
+
+/-- A tag is not inside itself, so a name is never both a tag's and that of a struct it is in. -/
+theorem goesOn_irrefl (name : List Char) : goesOn name name = false := by
+  rw [Bool.eq_false_iff]
+  intro h
+  obtain ⟨rest, hne, -, he⟩ := goesOn_iff.mp h
+  exact hne (by simpa using he)
+
+/-! ## The place with a name -/
+
+/-- A child's name goes on from its parent's with a `.` or a `[`. -/
+theorem children_name {types : List TypeObject} {place child : Place} (h : child ∈ place.children types) :
+    goesOn place.name.toList child.name.toList = true := by
+  unfold Place.children at h
+  split at h
+  · simp only [List.mem_map] at h
+    obtain ⟨⟨element, name⟩, -, rfl⟩ := h
+    exact goesOn_iff.mpr ⟨_, by simp, by simp [partEnds], member_name _ _ _⟩
+  · split at h
+    · simp only [List.mem_map] at h
+      obtain ⟨position, -, rfl⟩ := h
+      refine goesOn_iff.mpr ⟨_, by simp [label_toList], ?_, item_name _ _ _ _⟩
+      simpa using partEnds_label _ _ []
+    · simp at h
+
+theorem findPlaceBelow_name (types : List TypeObject) : ∀ (fuel : Nat) (place found : Place) (rest : List Char),
+    findPlaceBelow types fuel place rest = some found → found.name.toList = place.name.toList ++ rest
+  | 0, _, _, _, h => by simp [findPlaceBelow] at h
+  | fuel + 1, place, found, rest, h => by
+    unfold findPlaceBelow at h
+    split at h
+    · rename_i he
+      cases h
+      simp [List.isEmpty_iff.mp he]
+    · split at h
+      · obtain ⟨⟨element, name⟩, -, h⟩ := List.exists_of_findSome?_eq_some h
+        simp only at h
+        split at h
+        · rename_i more hd
+          split at h
+          · rw [findPlaceBelow_name types fuel _ found more h, member_name, dropStart_some hd]
+            simp
+          · cases h
+        · cases h
+      · split at h
+        · split at h
+          · rename_i position more hi
+            rw [findPlaceBelow_name types fuel _ found more h, item_name, (itemNamed_some hi).2, List.append_assoc]
+          · cases h
+        · cases h
+
+/-- The place found by a name has that name. -/
+theorem findPlace_name {types : List TypeObject} {roots : List Root} {path : String} {place : Place}
+    (h : findPlace types roots path = some place) : place.name = path := by
+  obtain ⟨root, -, h⟩ := List.exists_of_findSome?_eq_some h
+  split at h
+  · rename_i rest hd
+    have := findPlaceBelow_name types _ _ place rest h
+    rw [show (Root.place root).name = root.1 from rfl, ← dropStart_some hd] at this
+    exact String.toList_inj.mp this
+  · cases h
+
+/-- One level below a path lists only names that go on from it (`symbolChildren`). -/
+theorem symbolChildren_names {types : List TypeObject} {roots : List Root} {path : String} {nodes : List SymbolNode}
+    (hp : path.isEmpty = false) (h : symbolChildren types roots path = .ok nodes) :
+    ∀ node ∈ nodes, goesOn path.toList node.name.toList = true := by
+  unfold symbolChildren at h
+  rw [hp] at h
+  simp only [Bool.false_eq_true, ite_false] at h
+  split at h
+  · cases h
+  · rename_i place hf
+    split at h
+    · cases h
+    · cases h
+      intro node hn
+      simp only [List.mem_map] at hn
+      obtain ⟨child, hc, rfl⟩ := hn
+      rw [← findPlace_name hf]
+      exact children_name hc
+
+/-- The tags at or below a path (`symbolLeaves`) are the path itself or go on from it. -/
+theorem symbolLeaves_names {types : List TypeObject} {roots : List Root} {path : String} {tags : List Tag}
+    (hp : path.isEmpty = false) (h : symbolLeaves types roots path = .ok tags) :
+    ∀ tag ∈ tags, tag.name = path ∨ goesOn path.toList tag.name.toList = true := by
+  unfold symbolLeaves at h
+  rw [hp] at h
+  simp only [Bool.false_eq_true, ite_false] at h
+  split at h
+  · cases h
+  · rename_i place hf
+    cases h
+    intro tag ht
+    obtain ⟨rest, hn, he⟩ := tagsBelow_name types _ _ tag ht
+    rw [findPlace_name hf] at hn
+    by_cases hr : rest = []
+    · subst hr
+      exact .inl (String.toList_inj.mp (by simpa using hn))
+    · exact .inr (goesOn_iff.mpr ⟨rest, hr, he, hn⟩)
+
+/-- Counting without expanding arrays gives the number of tags listed, for every path, and fails
+    for the same paths. -/
+theorem symbolCount_eq (types : List TypeObject) (roots : List Root) (path : String) :
+    symbolCount types roots path = (symbolLeaves types roots path).map List.length := by
+  unfold symbolCount symbolLeaves
+  split
+  · simp [Except.map, countTags_eq]
+  · split
+    · rfl
+    · simp [Except.map, countBelow_eq]
+
 /-- Two siblings whose names do not meet have no tag name in common. -/
 def Apart (a b : String) : Prop :=
   ∀ r s : List Char, partEnds r = true → partEnds s = true → a.toList ++ r ≠ b.toList ++ s

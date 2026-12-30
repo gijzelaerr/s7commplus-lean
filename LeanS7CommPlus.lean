@@ -30,6 +30,7 @@ import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects
 import LeanS7CommPlus.ExploreXml
+import LeanS7CommPlus.ExploreTags
 import LeanS7CommPlus.Lifecycle
 import LeanS7CommPlus.Plcsim
 import LeanS7CommPlus.CpuState
@@ -76,6 +77,10 @@ import LeanS7CommPlus.SubscriptionRegistry
 import LeanS7CommPlus.SubscriptionGroups
 import LeanS7CommPlus.Browse
 import LeanS7CommPlus.BrowseAssurance
+import LeanS7CommPlus.NamedValues
+import LeanS7CommPlus.NamedValuesIO
+import LeanS7CommPlus.BlockLookup
+import LeanS7CommPlus.BlockLookupIO
 import LeanS7CommPlus.TypedWrite
 import LeanS7CommPlus.TagValues
 import LeanS7CommPlus.TagStructures

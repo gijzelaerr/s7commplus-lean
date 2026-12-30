@@ -109,8 +109,8 @@ changes in `ClientFacts.lean`.
 ```
 
 The commands, their output and the `--max-items` and `--max-request-bytes` limits are
-those of `s7commplus-lean-cli` (see the main README): `read`, `write`, `browse`,
-`read-lids`, `type-of`, `type-info`, `symbols`, `read-tag`, `read-multi`, `write-multi`,
+those of `s7commplus-lean-cli` (see the main README), such as `read`, `write`, `browse`,
+`read-lids`, `type-of`, `type-info`, `symbols`, `read-tag`, `read-values`, `read-multi`, `write-multi`,
 `read-lids-multi`, `write-lids-multi` and `read-tags`. Both CLIs parse and run them in
 `LeanS7CommPlus.Cli`, on the library's `PlcSession` operations, which `TlsClient`
 implements with its TLS exchanges. `--emulator` says the peer is the s7commplus
