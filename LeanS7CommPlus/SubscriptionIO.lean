@@ -213,9 +213,9 @@ theorem receiveAlarmNotification_sends :
 /-- A subscription's CreateObject. -/
 def IsCreateSubscription (request : Request) : Prop := ∃ subscription, request = .createSubscription subscription
 
-theorem trySubscribe_sends (client : Client) (variables : List (UInt32 × List UInt32))
+theorem trySubscribe_sends (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions) :
-    SendsOnly IsCreateSubscription 1 (client.trySubscribeW traceWire variables options) := by
+    SendsOnly IsCreateSubscription 1 (client.trySubscribeW traceWire items options) := by
   unfold Client.trySubscribeW
   split
   · exact .pure _
@@ -242,21 +242,124 @@ theorem resubscribe_sends (client : Client) :
       (Client.resubscribeEachW traceWire client client.registry.restorable [] []) :=
   resubscribeEach_sends _ _ _ _
 
+/-! ## Creating as many subscriptions as the items need -/
+
+/-- Creating the groups' subscriptions, however it ends, sends nothing but subscription
+    CreateObjects, at most one per group. -/
+theorem subscribeEach_sends (options : SubscriptionOptions) (total : Nat) :
+    ∀ (groups : List (List Subscription.RefItem)) (client : Client) (created : List UInt32),
+      SendsOnly IsCreateSubscription groups.length (client.subscribeEachW traceWire options total groups created)
+  | [], client, created => by simp only [Client.subscribeEachW]; exact .pure _
+  | group :: rest, client, created => by
+    simp only [Client.subscribeEachW, List.length_cons]
+    rw [show rest.length + 1 = 1 + rest.length by omega]
+    refine .bind (.tryCatch (trySubscribe_sends _ _ _) fun _ => silent_pure _) fun attempt => ?_
+    split
+    · exact subscribeEach_sends options total rest _ _
+    · exact (SendsOnly.pure (bound := 0) _).mono (by omega)
+
+/-- `Client.subscribeAll` sends nothing when it refuses the items, and otherwise at most one
+    subscription CreateObject per group. -/
+theorem subscribeAll_sends (client : Client) (items : List Subscription.RefItem) (options : SubscriptionOptions) :
+    SendsOnly IsCreateSubscription
+      (match client.subscriptionGroups items options with | .ok groups => groups.length | .error _ => 0)
+      (client.subscribeAllW traceWire items options) := by
+  unfold Client.subscribeAllW
+  cases client.subscriptionGroups items options with
+  | error message => exact .pure _
+  | ok groups => exact subscribeEach_sends options _ groups client []
+
+theorem subscribeEach_ok (options : SubscriptionOptions) (total : Nat) :
+    ∀ (groups : List (List Subscription.RefItem)) (client : Client) (created : List UInt32)
+      {next : Client} {ids : List UInt32} {stopped : Option String} {t t' : Trace},
+      client.subscribeEachW traceWire options total groups created t = .ok (next, ids, stopped) t' →
+      ∃ more, ids = created ++ more ∧ more.length ≤ groups.length ∧
+        (stopped = none ↔ more.length = groups.length)
+  | [], client, created, next, ids, stopped, t, t', h => by
+    simp only [Client.subscribeEachW] at h
+    obtain ⟨he, -⟩ := pure_ok h
+    cases he
+    exact ⟨[], by simp, by simp, by simp⟩
+  | group :: rest, client, created, next, ids, stopped, t, t', h => by
+    simp only [Client.subscribeEachW] at h
+    obtain ⟨attempt, t₁, -, h⟩ := bind_ok h
+    split at h
+    · rename_i id
+      obtain ⟨more, hids, hle, hiff⟩ := subscribeEach_ok options total rest _ _ h
+      exact ⟨id :: more, by simp [hids], by simp; omega, by simp [hiff]⟩
+    · obtain ⟨he, -⟩ := pure_ok h
+      cases he
+      exact ⟨[], by simp, by simp, by simp⟩
+
+/-- `Client.subscribeAll` gives the ids of the subscriptions created, one per group from the
+    first on, and says it stopped exactly when a group is left without one. -/
+theorem subscribeAll_ok {client next : Client} {items : List Subscription.RefItem} {options : SubscriptionOptions}
+    {ids : List UInt32} {stopped : Option String} {t t' : Trace}
+    (h : client.subscribeAllW traceWire items options t = .ok (next, ids, stopped) t') :
+    match client.subscriptionGroups items options with
+    | .error message => ids = [] ∧ stopped = some message ∧ t' = t
+    | .ok groups => ids.length ≤ groups.length ∧ (stopped = none ↔ ids.length = groups.length) := by
+  unfold Client.subscribeAllW at h
+  cases hg : client.subscriptionGroups items options with
+  | error message =>
+    rw [hg] at h
+    obtain ⟨he, ht⟩ := pure_ok h
+    cases he
+    exact ⟨rfl, rfl, ht.symm⟩
+  | ok groups =>
+    rw [hg] at h
+    obtain ⟨more, hids, hle, hiff⟩ := subscribeEach_ok options _ groups client [] h
+    simp only [List.nil_append] at hids
+    subst hids
+    exact ⟨hle, hiff⟩
+
+/-- An accepted data subscription request holds the numbered items with distinct reference
+    ids, and its frame is within the client's limit. -/
+theorem subscriptionRequest_ok {client : Client} {items : List Subscription.RefItem} {options : SubscriptionOptions}
+    {request : Subscription.Request} (h : client.subscriptionRequest items options = .ok request) :
+    items ≠ [] ∧ request.items = Subscription.numberItems items ∧
+      (request.items.map (·.referenceId)).Nodup ∧
+      (0 < client.maxRequestBytes →
+        (Subscription.encodeSubscriptionRequest request).size + client.frameOverhead ≤ client.maxRequestBytes) := by
+  unfold Client.subscriptionRequest at h
+  simp only [bind, Except.bind, throw, throwThe, MonadExceptOf.throw, pure, Except.pure] at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  rename_i hitems
+  split at h
+  case isFalse => simp at h
+  split at h
+  case isFalse => simp at h
+  split at h
+  · simp at h
+  split at h
+  · simp at h
+  rename_i hrefs
+  split at h
+  · simp at h
+  rename_i hsize
+  cases h
+  refine ⟨fun he => hitems (by simp [he]), rfl, Subscription.checkReferences_ok hrefs, fun hpos => ?_⟩
+  simp only [not_and, Nat.not_lt] at hsize
+  exact hsize hpos
+
 /-! ## One request each -/
 
 /-- A subscription the client refuses itself sends nothing; otherwise its CreateObject is
     the only request, and the result is what `Client.acceptSubscription` makes of the
     reply. -/
-theorem trySubscribe_ok {client next : Client} {variables : List (UInt32 × List UInt32)}
+theorem trySubscribe_ok {client next : Client} {items : List Subscription.RefItem}
     {options : SubscriptionOptions} {result : Except String UInt32} {t t' : Trace}
-    (h : client.trySubscribeW traceWire variables options t = .ok (next, result) t') :
-    match client.subscriptionRequest variables options with
+    (h : client.trySubscribeW traceWire items options t = .ok (next, result) t') :
+    match client.subscriptionRequest items options with
     | .error message => next = client ∧ result = .error message ∧ t' = t
     | .ok request => ∃ stepped payload,
         SentRequests t t' [.createSubscription request] ∧ SameKind client stepped ∧
-        stepped.acceptSubscription variables options payload = (next, result) := by
+        stepped.acceptSubscription items options payload = (next, result) := by
   unfold Client.trySubscribeW at h
-  cases hr : client.subscriptionRequest variables options with
+  cases hr : client.subscriptionRequest items options with
   | error message =>
     rw [hr] at h
     obtain ⟨he, ht⟩ := pure_ok h
@@ -271,15 +374,15 @@ theorem trySubscribe_ok {client next : Client} {variables : List (UInt32 × List
 
 /-- A subscription is registered only under the object id of an accepted CreateObject
     reply; a refusal leaves the client as it was. -/
-theorem acceptSubscription_ok {client next : Client} {variables : List (UInt32 × List UInt32)}
+theorem acceptSubscription_ok {client next : Client} {items : List Subscription.RefItem}
     {options : SubscriptionOptions} {payload : ByteArray} {result : Except String UInt32}
-    (h : client.acceptSubscription variables options payload = (next, result)) :
+    (h : client.acceptSubscription items options payload = (next, result)) :
     match result with
     | .ok id => ∃ body ids registry,
         client.replyBody FunctionCode.createObject payload = .ok body ∧
         createdObjectIds body = .ok ids ∧ ids.head? = some id ∧
         client.registry.register id.toNat client.subscriptionChangeCounter.toNat options.creditLimit
-          options.creditStep options.queueSize variables options.cycleMs.toNat = some registry ∧
+          options.creditStep options.queueSize items options.cycleMs.toNat = some registry ∧
         next.registry = registry
     | .error _ => next = client := by
   unfold Client.acceptSubscription at h

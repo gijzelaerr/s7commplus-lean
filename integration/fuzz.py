@@ -54,6 +54,7 @@ import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, deque
 from pathlib import Path
+from unittest import mock
 
 from s7commplus import typeinfo, vlq
 from s7commplus.alarm import (
@@ -66,12 +67,17 @@ from s7commplus.alarm import (
 )
 from s7commplus.block_properties import _object_attributes, language_tag, parse_block_properties
 from s7commplus.client import (
+    ProgramObject,
+    S7CommPlusClient,
     _build_area_read_payload,
     _build_area_write_payload,
     _build_read_payload,
     _build_write_payload,
+    _checked_datablocks,
     _parse_cpu_state,
     _parse_read_response,
+    _plan_subscription_groups,
+    _wanted_datablocks,
     _write_errors_or_refusal,
 )
 from s7commplus.codec import parse_or_raise_for_return_value
@@ -186,6 +192,9 @@ PYTHON = {
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
     "tags": lambda data, offset: (program_tags(data), 0),
+    "wantedblocks": lambda data, offset: (wanted_blocks(data), 0),
+    "typewalk": lambda data, offset: (type_walk(data), 0),
+    "typeobject": lambda data, offset: (type_object(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -276,6 +285,132 @@ def program_tags(data: bytes) -> str:
         root.children.clear()
     one_path = "one" if tree._one_path_per_name() else "many"
     return ";".join([*tags, str(tree.count()), one_path, *map(found, names)])
+
+
+def wanted_blocks(data: bytes) -> str:
+    """The blocks s7commplus `browse(datablocks=...)` chooses, for the oracle's `wantedblocks`."""
+    reader = _Reader(data)
+    blocks = [
+        ProgramObject(rid=reader.number(4), class_id=2574, name=reader.text(), block_number=reader.number(4))
+        for _ in range(reader.number(1))
+    ]
+    wanted: list[str | int] = [reader.text() if reader.number(1) == 0 else reader.number(4) for _ in range(reader.number(1))]
+    reader.finish()
+    return ",".join(f"{block.rid}:{block.number}" for block in _wanted_datablocks(blocks, _checked_datablocks(wanted)))
+
+
+def type_walk(data: bytes) -> str:
+    """What s7commplus `_explore_types` asks for and gives, for the oracle's `typewalk`."""
+    reader = _Reader(data)
+    limit = reader.number(1)
+    types: dict[int, typeinfo.PObject] = {}
+    for _ in range(reader.number(1)):
+        type_id = reader.number(4)
+        reader.number(4)
+        type_object = typeinfo.PObject(relation_id=type_id)
+        type_object.vartype_list, reader.offset = typeinfo.parse_vartype_list(data, reader.offset)
+        type_object.varname_list, reader.offset = typeinfo.parse_varname_list(data, reader.offset)
+        types.setdefault(type_id, type_object)
+    roots = [reader.number(4) for _ in range(reader.number(1))]
+    reader.finish()
+    asked: list[int] = []
+
+    def answer(_response: bytes, type_id: int) -> typeinfo.PObject | None:
+        asked.append(type_id)
+        return types.get(type_id)
+
+    client = S7CommPlusClient()
+    with (
+        mock.patch.object(client, "_require_connected", return_value=mock.Mock()),
+        mock.patch.object(client, "_explore_type_info_container", return_value=None),
+        mock.patch.object(typeinfo, "find_type_object", answer),
+        mock.patch("s7commplus.client.MAX_BROWSED_TYPES", limit),
+    ):
+        found = client._explore_types(roots)
+    given = "whole" if found is None else ",".join(str(type_object.relation_id) for type_object in found)
+    return f"{','.join(map(str, asked))};{given}"
+
+
+def type_object(data: bytes) -> str:
+    """A type in the reply to an EXPLORE of it, as the oracle's `typeobject` prints it."""
+    type_id = int.from_bytes(data[:4], "big")
+    found = typeinfo.find_type_object(data[4:], type_id)
+    if found is None:
+        raise ValueError("no such type")
+    modified = typeinfo.find_object_attribute(data[4:], type_id, Ids.VARIABLE_TYPE_STRUCT_MODIFICATION_TIME)
+    return (
+        f"{','.join(map(str, typeinfo.member_type_ids(found)))};{len(found.vartype_list)};{len(found.varname_list)};"
+        f"{'none' if modified is None else modified.hex()}"
+    )
+
+
+class _Reader:
+    """Numbers and texts of a spec, one after another."""
+
+    def __init__(self, data: bytes) -> None:
+        self.data, self.offset = data, 0
+
+    def number(self, size: int) -> int:
+        self.offset += size
+        if self.offset > len(self.data):
+            raise ValueError("truncated")
+        return int.from_bytes(self.data[self.offset - size : self.offset], "big")
+
+    def text(self) -> str:
+        size = self.number(2)
+        self.offset += size
+        if self.offset > len(self.data):
+            raise ValueError("truncated")
+        return self.data[self.offset - size : self.offset].decode()
+
+    def finish(self) -> None:
+        if self.offset != len(self.data):
+            raise ValueError("bytes left over")
+
+
+def random_wanted_blocks(rng: random.Random) -> bytes:
+    """A data-block list, some without a number or an area, and names and numbers that mostly are on it."""
+    long_text = lambda text: len(text.encode()).to_bytes(2, "big") + text.encode()  # noqa: E731
+    blocks = [
+        (rng.choice([0x8A0E0000 + n, 0x8A0E0000 + n, 0]), rng.choice([f"DB{n}", "Motor", "ö"]), rng.choice([n, n, n, 0]))
+        for n in rng.sample(range(1, 40), rng.randint(0, 6))
+    ]
+    spec = bytes([len(blocks)])
+    for area, name, number in blocks:
+        spec += area.to_bytes(4, "big") + long_text(name) + number.to_bytes(4, "big")
+    wanted = [rng.choice(blocks)[rng.choice([1, 2])] for _ in range(rng.randint(0, 3))] if blocks else []
+    if rng.random() < 0.2:
+        wanted.append(rng.choice(["Pump", 0, 65535, 65536, 7]))
+    spec += bytes([len(wanted)])
+    for entry in wanted:
+        spec += b"\0" + long_text(entry) if isinstance(entry, str) else b"\1" + entry.to_bytes(4, "big")
+    return spec
+
+
+def random_type_walk(rng: random.Random) -> list[tuple[str, bytes]]:
+    """The types of a random program to walk, and one of them as a controller's EXPLORE reply gives it."""
+    program = random_tag_program(rng)
+    offset, types = 1, []
+    for _ in range(program[0]):
+        start = offset
+        _, offset = typeinfo.parse_vartype_list(program, offset + 8)
+        names = offset
+        _, offset = typeinfo.parse_varname_list(program, offset)
+        types.append((program[start : start + 4], program[start + 8 : names], program[names:offset]))
+    kept = [entry for entry in types if rng.random() < 0.95]
+    roots = [rng.choice(types)[0] for _ in range(rng.randint(0, 3))]
+    walk = bytes([rng.choice([1, 2, 3, 255, 255, 255]), len(kept)])
+    walk += b"".join(type_id + bytes(4) + members + names for type_id, members, names in kept)
+    walk += bytes([len(roots)]) + b"".join(roots)
+    type_id, members, names = rng.choice(types)
+    modified = encode_pvalue_typed(DataType.TIMESTAMP, rng.randbytes(8))
+    attributes = [b"\xa3" + vlq.encode_uint32_vlq(Ids.VARIABLE_TYPE_STRUCT_MODIFICATION_TIME) + modified] if rng.random() < 0.8 else []
+    attributes += [b"\xa3" + vlq.encode_uint32_vlq(233) + b"\0\x15\x02ab", b"\xab" + members, b"\xac" + names]
+    if rng.random() < 0.2:
+        rng.shuffle(attributes)
+    reply = b"\0\0\0\0\1\6\xa1" + type_id + b"\x83\x7f\0\0" + b"".join(attributes) + b"\xa2\0\0\0\0"
+    asked = type_id if rng.random() < 0.9 else rng.choice(types)[0]
+    return [("typewalk", walk), ("typeobject", asked + reply)]
 
 
 def random_tag_program(rng: random.Random) -> bytes:
@@ -2109,6 +2244,47 @@ def check_structures(rng: random.Random, count: int) -> None:
         raise SystemExit(f"{len(wrong)} structs and arrays differ")
 
 
+def subscription_groups_case(rng: random.Random) -> tuple[bytes, str]:
+    """Random subscription items as a `subgroups` spec, and the groups s7commplus creates for them."""
+    limit = rng.choice([0, 900, 900, rng.randrange(150, 1200), 200_000])
+    overhead, container, cycle = rng.randrange(60), rng.getrandbits(32), rng.getrandbits(32)
+    credit = rng.choice([-1, 10, rng.randrange(0x8000)])
+    count = rng.choice([0, 1, 2, rng.randrange(1, 12), rng.randrange(1, 200)])
+    explicit = rng.choice([0, 0, 0.02, 1])
+    items, spec = [], b""
+    for index in range(count):
+        area = rng.choice([0x8A0E0000 + rng.randrange(0x10000), 82, rng.getrandbits(32)])
+        lids = tuple(rng.getrandbits(rng.choice([4, 16, 32])) for _ in range(rng.choice([1, 2, 5, 40 if rng.random() < 0.02 else 3])))
+        reference = rng.choice([index + 1, 1000 + index, rng.randrange(1, 300)]) if rng.random() < explicit else 0
+        item = SubscriptionItem(area, lids, None, 0, reference)
+        items.append(item)
+        spec += struct.pack(">IIIIB", reference, area, 0, item.resolved_sub_area, len(lids))
+        spec += b"".join(struct.pack(">I", lid) for lid in lids)
+    spec = struct.pack(">IBIIHB", limit, overhead, container, cycle, credit & 0xFFFF, count) + spec
+    try:
+        groups = _plan_subscription_groups(items, container, cycle, credit, limit, overhead)
+    except ValueError:
+        return spec, "err"
+    return spec, "ok " + ";".join(",".join(str(item.reference_id) for item in group) for group in groups) + " 0"
+
+
+def check_subscription_groups(rng: random.Random, count: int) -> None:
+    """`Subscription.subscriptionGroups` against the groups `create_subscriptions()` makes."""
+    cases = [subscription_groups_case(rng) for _ in range(count)]
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"subgroups {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{spec.hex()}: lean {line} python {want}" for (spec, want), line in zip(cases, lean) if line != want]
+    accepted = sum(want != "err" for _, want in cases)
+    several = sum(";" in want for _, want in cases)
+    print(f"{len(cases)} item lists split into subscriptions ({accepted} accepted, {several} into several), {len(wrong)} differ")
+    for line in wrong[:5]:
+        print("  DIFFERENT", line[:300])
+    if len(lean) != len(cases) or wrong or not several:
+        raise SystemExit(f"{len(wrong)} subscription plans differ")
+
+
 def random_registry_script(rng: random.Random) -> tuple[bytes, str]:
     """A script of SubscriptionRegistry operations and s7commplus's results, as the
     `subregistry` kind of the Lean oracle prints them."""
@@ -2374,6 +2550,9 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("network", bytes.fromhex(reply["hex"])))
     out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
     out += [("tags", random_tag_program(random.Random(k))) for k in range(12)]
+    out += [("wantedblocks", random_wanted_blocks(random.Random(k))) for k in range(12)]
+    for k in range(12):
+        out += random_type_walk(random.Random(k))
     # GetMultiVariables replies, after an item count: return value, value list, error list, then
     # the trailing word. A missing DB answered with an empty value and an error, and a partial
     # error with values (s7commplus #129, #130: CPU 1512SP-1 PN FW V2.9), an array value, a
@@ -2548,6 +2727,9 @@ def main() -> None:
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
     inputs += [case for _ in range(60) for case in random_plcsim(rng)]
     inputs += [("tags", random_tag_program(rng)) for _ in range(1500)]
+    inputs += [("wantedblocks", random_wanted_blocks(rng)) for _ in range(1500)]
+    for _ in range(1500):
+        inputs += random_type_walk(rng)
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
@@ -2586,6 +2768,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
     check_structures(rng, 3000)
+    check_subscription_groups(rng, 1000)
     check_alarm_texts(rng, 6000)
     check_registry(rng, 300)
     check_preset_streams()

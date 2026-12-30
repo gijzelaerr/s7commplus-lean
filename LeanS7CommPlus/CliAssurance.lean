@@ -92,6 +92,9 @@ theorem runCommand_withoutControl {σ : Type} {m : Type → Type} [Monad m] [Mon
   | symbols =>
     simp only [runCommandW, SessionOps.allTags, CliOps.withoutControl, leafRoots_withoutControl]
     rfl
+  | symbolsOf blocks =>
+    simp only [runCommandW, SessionOps.tagsOf, CliOps.withoutControl, leafRoots_withoutControl]
+    rfl
   | readTags tags =>
     simp only [runCommandW, SessionOps.readTags, SessionOps.resolveTags, SessionOps.resolveTagLeaves,
       CliOps.withoutControl, leafRoots_withoutControl]

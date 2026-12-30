@@ -17,6 +17,7 @@ import LeanS7CommPlus.Control
 import LeanS7CommPlus.Dispatch
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.SubscriptionRegistry
+import LeanS7CommPlus.SubscriptionGroups
 import LeanS7CommPlus.Plcsim
 import LeanS7CommPlus.Alarms
 import LeanS7CommPlus.Alarm
@@ -124,6 +125,8 @@ structure Client where
   parameters : Option ConnectParameters := none
   /-- Whether reads that find the connection dropped reconnect and run once more. -/
   autoReconnect : Bool := false
+  /-- The largest subscription request frame, 0 for no limit (s7commplus `max_request_bytes`). -/
+  maxRequestBytes : Nat := 900
   /-- When the last automatic reconnect was attempted (`IO.monoMsNow`). -/
   lastAutoReconnectMs : Option Nat := none
 
@@ -819,6 +822,7 @@ def Client.reconnect (client : Client) : IO Client := do
     peer := client.peer, registry := client.registry.clear,
     subscriptionChangeCounter := client.subscriptionChangeCounter,
     subscriptionRelationId := client.subscriptionRelationId,
+    maxRequestBytes := client.maxRequestBytes,
     autoReconnect := client.autoReconnect, lastAutoReconnectMs := client.lastAutoReconnectMs }
 
 /-- Renew the session key under the old one: read a fresh challenge, build a new blob
@@ -863,14 +867,12 @@ does not answer. -/
 def dbValueActual : UInt32 := 2550
 def controllerAreaValueActual : UInt32 := 3736
 
-/-- The items of a subscription to these variables (access area and LIDs), each with its
-    1-based position as reference id and SymbolCRC 0, as s7commplus `_reference_list`
-    numbers items without one. -/
-def subscriptionItems (variables : List (UInt32 × List UInt32)) : List Subscription.RefItem :=
-  (List.range variables.length).zip variables |>.map fun (index, area, lids) =>
-    { referenceId := UInt32.ofNat (index + 1), accessArea := area, symbolCrc := 0,
-      accessSubArea := if area &&& 0xFFFF0000 == 0x8A0E0000 then dbValueActual else controllerAreaValueActual,
-      lids }
+/-- A subscription item for a variable (access area and LIDs) without a reference id of its
+    own (0), with SymbolCRC 0 and the access sub-area s7commplus's `SubscriptionItem` infers. -/
+def subscriptionItem (address : UInt32 × List UInt32) : Subscription.RefItem :=
+  { referenceId := 0, accessArea := address.1, symbolCrc := 0,
+    accessSubArea := if address.1 &&& 0xFFFF0000 == 0x8A0E0000 then dbValueActual else controllerAreaValueActual,
+    lids := address.2 }
 
 /-- The object ids of a CreateObject reply (s7commplus `parse_create_object_session_id`),
     refused when its return value is not 0 or it carries none. -/
@@ -908,6 +910,10 @@ structure SubscriptionOptions where
   creditLimit : Int := 10
   creditStep : Nat := 5
   queueSize : Nat := 100
+
+/-- The credit limit as the INT attribute's bits. -/
+def SubscriptionOptions.creditBits (options : SubscriptionOptions) : UInt16 :=
+  (Int16.ofInt options.creditLimit).toUInt16
 
 /-- Alarm notifications kept for `receiveAlarmNotification` (s7commplus keeps 100). -/
 def maxQueuedAlarmFrames : Nat := 100
@@ -959,28 +965,46 @@ def alarmEvent (message : ByteArray) : Except String AlarmEvent := do
   pure { subscriptionId, creditTick := n.head.creditTick, sequenceNumber := n.head.sequenceNumber,
          changeCounter := n.head.changeCounter, timestamp := n.head.timestamp, alarms }
 
-/-- The CreateObject request of a data subscription to these variables, or why it is
-    refused before anything is sent. -/
-def Client.subscriptionRequest (client : Client) (variables : List (UInt32 × List UInt32))
+/-- Bytes this session's request frames add to a payload: no IntegrityId in a plain V1
+    session; an IntegrityId and the HMAC in a SessionKey session. -/
+def Client.frameOverhead (client : Client) : Nat :=
+  requestFrameOverhead client.keyed.isSome client.keyed.isSome
+
+/-- The CreateObject request of a data subscription to these items, or why it is refused
+    before anything is sent: s7commplus `create_subscription()`. An item without a reference
+    id gets its position, and the request frame must stay within `maxRequestBytes`. -/
+def Client.subscriptionRequest (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions) : Except String Subscription.Request := do
   let container := (client.createReply.map (·.subscriptionContainer)).getD 0
   if container == 0 then
     throw "the PLC did not provide a subscription container object"
-  if variables.isEmpty || variables.any (·.2.isEmpty) then
+  if items.isEmpty || items.any (·.lids.isEmpty) then
     throw "a subscription needs items, each with at least one LID"
   unless options.creditStep ≤ 255 do throw "credit step must be between 0 and 255"
-  unless -32768 ≤ options.creditLimit ∧ options.creditLimit < 32768 do
-    throw "credit limit must fit an INT"
+  unless -1 ≤ options.creditLimit ∧ options.creditLimit < 32768 do
+    throw "credit limit must be -1 or a signed 16-bit positive value"
   if options.queueSize = 0 then throw "queue size must be positive"
-  pure { containerId := container, relationId := client.subscriptionRelationId,
-         items := subscriptionItems variables, cycleMs := options.cycleMs,
-         creditLimit := (Int16.ofInt options.creditLimit).toUInt16,
-         changeCounter := client.subscriptionChangeCounter, routeMode := 0x14 }
+  Subscription.checkReferences (Subscription.numberItems items)
+  let request : Subscription.Request :=
+    { Subscription.planRequest container options.cycleMs options.creditBits (Subscription.numberItems items) with
+      relationId := client.subscriptionRelationId, changeCounter := client.subscriptionChangeCounter }
+  let frame := (Subscription.encodeSubscriptionRequest request).size + client.frameOverhead
+  if 0 < client.maxRequestBytes ∧ client.maxRequestBytes < frame then
+    throw s!"subscription request is {frame} bytes, over maxRequestBytes={client.maxRequestBytes}; \
+      use subscribeAll to spread the items over several subscriptions"
+  pure request
+
+/-- The groups of items `Client.subscribeAll` creates one subscription for each, or why the
+    items are refused before anything is sent. -/
+def Client.subscriptionGroups (client : Client) (items : List Subscription.RefItem)
+    (options : SubscriptionOptions) : Except String (List (List Subscription.RefItem)) :=
+  Subscription.subscriptionGroups ((client.createReply.map (·.subscriptionContainer)).getD 0) options.cycleMs
+    options.creditBits client.maxRequestBytes client.frameOverhead items
 
 /-- What a data subscription's CreateObject reply makes of the client: the subscription
     registered under the object id the reply gives, the next change counter and relation
     id taken, or why it was not created (and the client unchanged). -/
-def Client.acceptSubscription (client : Client) (variables : List (UInt32 × List UInt32))
+def Client.acceptSubscription (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions) (payload : ByteArray) : Client × Except String UInt32 :=
   match client.replyBody FunctionCode.createObject payload with
   | .error message => (client, .error message)
@@ -992,7 +1016,7 @@ def Client.acceptSubscription (client : Client) (variables : List (UInt32 × Lis
       | none => (client, .error "no subscription id")
       | some subscriptionId =>
         match client.registry.register subscriptionId.toNat client.subscriptionChangeCounter.toNat
-            options.creditLimit options.creditStep options.queueSize variables options.cycleMs.toNat with
+            options.creditLimit options.creditStep options.queueSize items options.cycleMs.toNat with
         | none => (client, .error "queue size must be positive")
         | some registry =>
           ({ client with registry, subscriptionChangeCounter := client.subscriptionChangeCounter % 0xFF + 1,
@@ -1097,23 +1121,23 @@ def maxNotificationRounds : Nat := 1000000000
 section Wire
 variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
 
-/-- Create a data subscription to these variables over `wire`: the client and the
+/-- Create a data subscription to these items over `wire`: the client and the
     subscription's object id, or why it was not created. A refusal after the request was
     sent keeps the client that sent it, so the session's sequence numbers stay in step. -/
-def Client.trySubscribeW (wire : Wire m) (client : Client) (variables : List (UInt32 × List UInt32))
+def Client.trySubscribeW (wire : Wire m) (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions := {}) : m (Client × Except String UInt32) :=
-  match client.subscriptionRequest variables options with
+  match client.subscriptionRequest items options with
   | .error message => pure (client, .error message)
   | .ok request => do
     let (client, payload) ← client.stepW wire (.createSubscription request)
-    pure (client.acceptSubscription variables options payload)
+    pure (client.acceptSubscription items options payload)
 
 /-- Create every subscription in `specs` again, in order (`Client.resubscribe`). -/
 def Client.resubscribeEachW (wire : Wire m) : Client → List SubscriptionRegistry.Spec →
     List (Nat × UInt32) → List (Nat × String) → m (Client × List (Nat × UInt32) × List (Nat × String))
   | client, [], restored, failed => pure (client, restored, failed)
   | client, spec :: rest, restored, failed => do
-    let attempt ← tryCatchThe IO.Error (client.trySubscribeW wire spec.variables spec.options)
+    let attempt ← tryCatchThe IO.Error (client.trySubscribeW wire spec.items spec.options)
       fun error => pure (client, .error (toString error))
     match attempt with
     | (next, .ok id) =>
@@ -1121,6 +1145,27 @@ def Client.resubscribeEachW (wire : Wire m) : Client → List SubscriptionRegist
         (restored ++ [(spec.subscriptionId, id)]) failed
     | (next, .error message) =>
       Client.resubscribeEachW wire next rest restored (failed ++ [(spec.subscriptionId, message)])
+
+/-- Create one subscription for each group, in order (`Client.subscribeAll`): the ids of the
+    subscriptions created, and why it stopped if it did. The ones created before stay. -/
+def Client.subscribeEachW (wire : Wire m) (options : SubscriptionOptions) (total : Nat) :
+    Client → List (List Subscription.RefItem) → List UInt32 → m (Client × List UInt32 × Option String)
+  | client, [], created => pure (client, created, none)
+  | client, group :: rest, created => do
+    let attempt ← tryCatchThe IO.Error (client.trySubscribeW wire group options)
+      fun error => pure (client, .error (toString error))
+    match attempt with
+    | (next, .ok id) => Client.subscribeEachW wire options total next rest (created ++ [id])
+    | (next, .error message) =>
+      pure (next, created, some (if created.isEmpty then message
+        else s!"created {created.length} of {total} subscriptions, then: {message}"))
+
+/-- s7commplus `create_subscriptions()` over `wire`: as many subscriptions as the items need. -/
+def Client.subscribeAllW (wire : Wire m) (client : Client) (items : List Subscription.RefItem)
+    (options : SubscriptionOptions := {}) : m (Client × List UInt32 × Option String) :=
+  match client.subscriptionGroups items options with
+  | .error message => pure (client, [], some message)
+  | .ok groups => client.subscribeEachW wire options groups.length groups []
 
 /-- Send a subscription's new credit limit over `wire`, without waiting for an answer. -/
 def Client.sendCreditW (wire : Wire m) (client : Client) (subscriptionId : UInt32) (creditLimit : Nat) :
@@ -1239,21 +1284,28 @@ def Client.receiveAlarmNotificationW (wire : Wire m) : Nat → Client → m (Cli
 
 end Wire
 
-/-- Create a data subscription to these variables: the client and the subscription's object
+/-- Create a data subscription to these items: the client and the subscription's object
     id, or why it was not created (`Client.trySubscribeW` on the socket). -/
-def Client.trySubscribe (client : Client) (variables : List (UInt32 × List UInt32))
+def Client.trySubscribe (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions := {}) : IO (Client × Except String UInt32) :=
-  client.trySubscribeW client.ioWire variables options
+  client.trySubscribeW client.ioWire items options
 
-/-- Create a data subscription to these variables: the subscription's object id. -/
-def Client.subscribe (client : Client) (variables : List (UInt32 × List UInt32))
+/-- Create a data subscription to these items: the subscription's object id. -/
+def Client.subscribe (client : Client) (items : List Subscription.RefItem)
     (options : SubscriptionOptions := {}) : IO (Client × UInt32) := do
-  match ← client.trySubscribe variables options with
+  match ← client.trySubscribe items options with
   | (client, .ok id) => pure (client, id)
   | (_, .error message) => throw <| IO.userError message
 
+/-- Create as many data subscriptions as the items need, each request within
+    `maxRequestBytes`: s7commplus `create_subscriptions()`. The ids of the subscriptions, in
+    item order, and why it stopped before the last one, if it did; those created stay. -/
+def Client.subscribeAll (client : Client) (items : List Subscription.RefItem)
+    (options : SubscriptionOptions := {}) : IO (Client × List UInt32 × Option String) :=
+  client.subscribeAllW client.ioWire items options
+
 /-- s7commplus `resubscribe()`: create every subscription remembered from the previous
-    session again with its variables, cycle, credits and queue size. The PLC assigns new
+    session again with its items, cycle, credits and queue size. The PLC assigns new
     ids (`restored` maps the old ones to them); one the PLC refuses lands in `failed` and
     stays remembered for another attempt. -/
 def Client.resubscribe (client : Client) :
@@ -1304,11 +1356,6 @@ def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseInt
   match client.keyed, client.keyOwner with
   | some _, some (family, _) => LeanS7CommPlus.responseIntegrity client.peer family function
   | _, _ => .none
-
-/-- Bytes this session's request frames add to a payload: no IntegrityId in a plain V1
-    session; an IntegrityId and the HMAC in a SessionKey session. -/
-def Client.frameOverhead (client : Client) : Nat :=
-  requestFrameOverhead client.keyed.isSome client.keyed.isSome
 
 section Wire
 variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
@@ -1487,14 +1534,19 @@ def ObjectId.typeInfoContainer : UInt32 := 537
     `typeinfo.TI_TCOM_SIZE`). -/
 def tcomSizeAttribute : UInt32 := 1502
 
+/-- The attribute with the time a type last changed (s7commplus
+    `Ids.VARIABLE_TYPE_STRUCT_MODIFICATION_TIME`). -/
+def modifiedAttribute : UInt32 := 529
+
 /-- A type object of the type-information container: its relation id (the type-info id a
     data block's LID 1 holds), its members, in the order of its vartype and varname lists,
-    and its size in standard access (0 when not given). -/
+    its size in standard access (0 when not given) and the time it last changed, when given. -/
 structure TypeObject where
   relationId : UInt32
   vartypes : List VartypeElement
   varnames : List ByteArray
   tcomSize : Nat := 0
+  modified : Option ByteArray := none
 
 /-- The size an attribute value holds: its first four bytes, big-endian (`_tcom_size`). -/
 def tcomSizeOf (value : Value) : Nat :=
@@ -1508,9 +1560,8 @@ def nameText (name : ByteArray) : String :=
   | none => String.ofList (name.toList.map fun byte =>
       if byte < 0x80 then Char.ofNat byte.toNat else '�')
 
-/-- Every object of the trees that carries a vartype list, with its lists, in the order the
-    objects close. -/
-def collectTypeObjects (items : List Item) : List TypeObject := Id.run do
+/-- Every object of the trees as a type object, in the order the objects close. -/
+def objectsOf (items : List Item) : List TypeObject := Id.run do
   let mut stack : List TypeObject := []
   let mut done : Array TypeObject := #[]
   for item in items do
@@ -1520,11 +1571,16 @@ def collectTypeObjects (items : List Item) : List TypeObject := Id.run do
     | .varnames list, top :: rest => stack := { top with varnames := list.names } :: rest
     | .attribute id value, top :: rest =>
       if id == tcomSizeAttribute then stack := { top with tcomSize := tcomSizeOf value } :: rest
+      else if id == modifiedAttribute then stack := { top with modified := some value.rawBytes } :: rest
     | .objectEnd, top :: rest =>
-      if !top.vartypes.isEmpty then done := done.push top
+      done := done.push top
       stack := rest
     | _, _ => pure ()
   done.toList
+
+/-- Every object of the trees that carries a vartype list, in the order the objects close. -/
+def collectTypeObjects (items : List Item) : List TypeObject :=
+  (objectsOf items).filter (!·.vartypes.isEmpty)
 
 /-- The type objects in the reply to an EXPLORE of the type-information container. -/
 def typeObjects (payload : ByteArray) (exploreHeader integrityId : Bool) :
@@ -1544,6 +1600,10 @@ class PlcSession (σ : Type) where
   writeExchange : σ → WriteRequest → IO (σ × WriteReply)
   /-- One EXPLORE of an object with an attribute list: the items of the reply's trees. -/
   explore : σ → UInt32 → List UInt32 → IO (σ × List Item)
+  /-- One EXPLORE that the PLC may refuse or answer with something else: the items of the
+      reply's trees, or `none` when there are none to read. -/
+  tryExplore : σ → UInt32 → List UInt32 → IO (σ × Option (List Item)) :=
+    fun session _ _ => pure (session, none)
   /-- One EXPLORE of an object with an attribute list: the reply payload, its return value
       zero, for readers that scan it as s7commplus does (`ExploreXml.findAndDecompress`). -/
   exploreRaw : σ → UInt32 → List UInt32 → IO (σ × ByteArray) :=
@@ -1562,8 +1622,8 @@ class PlcSession (σ : Type) where
   getVariable : σ → UInt32 → UInt32 → IO (σ × ByteArray)
   /-- One SetVariable of an encoded value to an address of an object: the reply body. -/
   setVariable : σ → UInt32 → UInt32 → ByteArray → IO (σ × ByteArray)
-  /-- Create a data subscription to variables (access area and LIDs): its object id. -/
-  subscribe : σ → List (UInt32 × List UInt32) → SubscriptionOptions → IO (σ × UInt32) :=
+  /-- Create a data subscription to items: its object id. -/
+  subscribe : σ → List Subscription.RefItem → SubscriptionOptions → IO (σ × UInt32) :=
     fun _ _ _ => throw <| IO.userError "subscriptions are not supported in this session"
   /-- The next notification of a data subscription, of one or of any. -/
   receiveNotification : σ → Option UInt32 → IO (σ × Notification) :=
@@ -1596,6 +1656,13 @@ def Client.exploreTreesW (wire : Wire m) (client : Client) (exploreId : UInt32) 
   | .ok items => pure (client, items)
   | .error message => failW message
 
+/-- EXPLORE over `wire`: the items of the reply's trees, or `none` when the controller refused
+    it or answered with something else. -/
+def Client.tryExploreW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    m (Client × Option (List Item)) := do
+  let (client, payload) ← client.stepW wire (.explore exploreId attributes)
+  pure (client, (exploreItems payload (client.peer == .controller) client.keyed.isSome).toOption)
+
 /-- EXPLORE over `wire`, the reply payload as it came, once its return value is zero. -/
 def Client.exploreRawW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
     m (Client × ByteArray) := do
@@ -1618,6 +1685,7 @@ def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List 
   client.exploreRawW client.ioWire exploreId attributes
 
 instance : PlcSession Client where
+  tryExplore := fun client exploreId attributes => client.tryExploreW client.ioWire exploreId attributes
   readExchange := Client.readExchange
   exploreRaw := Client.exploreRaw
   reconnect := Client.reconnect
@@ -1628,7 +1696,7 @@ instance : PlcSession Client where
   frameOverhead := Client.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
-  subscribe := fun client variables options => client.subscribe variables options
+  subscribe := fun client items options => client.subscribe items options
   readAlarms := Client.readAlarms
   subscribeAlarms := fun client options => client.subscribeAlarms options
   receiveAlarmNotification := Client.receiveAlarmNotification
@@ -1644,6 +1712,7 @@ structure SessionOps (σ : Type) (m : Type → Type) where
   readExchange : σ → ReadRequest → m (σ × ReadReply)
   writeExchange : σ → WriteRequest → m (σ × WriteReply)
   explore : σ → UInt32 → List UInt32 → m (σ × List Item)
+  tryExplore : σ → UInt32 → List UInt32 → m (σ × Option (List Item))
   getVariable : σ → UInt32 → UInt32 → m (σ × ByteArray)
   setVariable : σ → UInt32 → UInt32 → ByteArray → m (σ × ByteArray)
   qualifierForm : σ → QualifierForm
@@ -1655,6 +1724,7 @@ def PlcSession.ops (σ : Type) [PlcSession σ] : SessionOps σ IO where
   readExchange := PlcSession.readExchange
   writeExchange := PlcSession.writeExchange
   explore := PlcSession.explore
+  tryExplore := PlcSession.tryExplore
   getVariable := PlcSession.getVariable
   setVariable := PlcSession.setVariable
   qualifierForm := PlcSession.qualifierForm
@@ -1668,6 +1738,7 @@ def Client.wireOps (wire : Wire m) : SessionOps Client m where
   readExchange := Client.readExchangeW wire
   writeExchange := Client.writeExchangeW wire
   explore := Client.exploreTreesW wire
+  tryExplore := Client.tryExploreW wire
   getVariable := fun client objectId address => client.stepW wire (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.stepW wire (.setVariableOf objectId address value)
   qualifierForm := Client.qualifierForm

@@ -21,6 +21,9 @@ owner's decisions.
   `write_value` read and write them; not used by the client.
 - `LeanS7CommPlus/TagStructures.lean`: how they put the leaves of a struct or array together and
   take such a value apart (`values.assemble`, `values.split`); not used by the client.
+- `LeanS7CommPlus/TagTree.lean`, `Symbols.lean`: the tags of a program with their addresses, and finding one by
+  name; `Browse.lean`: the tags of some data blocks, and noticing a changed program.
+- `LeanS7CommPlus/SubscriptionGroups.lean`: splitting a large subscription over several requests.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.
 - Dependency: [s7-lean](https://github.com/gijzelaerr/s7-lean) for the byte cursor,

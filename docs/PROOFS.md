@@ -239,6 +239,26 @@ count, `onePathPerName` and what single names find with s7commplus's `typeinfo.p
 SymbolTree), on random programs with nested types, arrays of every form and names that hold
 `.` or `[`.
 
+### Some data blocks, and a changed program
+
+Modules: `LeanS7CommPlus.Browse`, `LeanS7CommPlus.BrowseAssurance`.
+
+The tags of some data blocks, from an EXPLORE of each of their types, as s7commplus's
+browse(datablocks=...) reads them. `BrowseAssurance.wantedBlocks_ok`: the chosen blocks are listed
+blocks that a name or number asked for names, and every one asked for is among them.
+`BrowseAssurance.exploreTypes_ok`: the fetched types hold every root's type and the type of every
+member of every fetched type, each once. `BrowseAssurance.programTags_selected`: **the tags from
+those types are the tags the whole program's type information gives for the blocks**, addresses
+included, when the types agree with the program's and no type holds itself (`Layered`), as TIA
+Portal enforces. `BrowseAssurance.tagsOf_ok` states it for the client's operation.
+
+A tag list kept between reads (`ProgramCatalog`) records the block list and the modification time of
+each type it was built from. `BrowseAssurance.refreshCatalog_unchanged`: "nothing changed" is said
+only when the block list is the recorded one and every recorded type gave its recorded time in an
+EXPLORE of its own sent after the list, and nothing else was sent. The fuzzer compares the choice
+of blocks, the walk over the types and the reading of a type object with s7commplus's (kinds
+`wantedblocks`, `typewalk`, `typeobject`).
+
 ### Session information
 
 Modules: `LeanS7CommPlus.SessionInfo`, `LeanS7CommPlus.Devices`, `LeanS7CommPlus.Session`.
@@ -601,6 +621,15 @@ differential fuzzer runs it against s7commplus's emulator, which is more lenient
 ignores the array flags, the reserved words, the high halves of the headers and values
 left over).
 
+Module: `LeanS7CommPlus.SubscriptionGroups`: a subscription too large for one request is split over
+several, as subscribe_symbolic does. `Subscription.subscriptionGroups_spec`: the groups put
+together are the variables asked for, in order, none lost or twice, and none is empty.
+`Subscription.subscriptionGroups_fit`: each group's request fits the size limit, whatever
+reference ids it is given (`Subscription.encodeSubscriptionRequest_size_le` bounds the payload).
+`Subscription.numberItems_spec` and `Subscription.checkReferences_ok`: the items keep the
+ids the caller gave, the others are numbered in order, and a request with an id used twice is refused.
+Fuzz kind `subgroups` compares the groups with s7commplus's.
+
 ### Subscription notifications
 
 Module: `LeanS7CommPlus.Notification`.
@@ -835,7 +864,9 @@ of an accepted reply. `SubscriptionIO.unsubscribe_ok`, `SubscriptionIO.subscribe
 subscription is forgotten only after a DeleteObject reply with return value 0.
 `SubscriptionIO.receiveNotification_sends`, `SubscriptionIO.receiveAlarmNotification_sends`:
 waiting for a notification, whatever arrives and however it ends, sends nothing but credit
-updates, at most one per round. `SubscriptionIO.resubscribe_sends`: re-creating the remembered
+updates, at most one per round. `SubscriptionIO.subscribeAll_sends`, `SubscriptionIO.subscribeAll_ok`: a split subscription sends one
+CreateObject per group at most, in order, and succeeds only when every group was accepted.
+`SubscriptionIO.resubscribe_sends`: re-creating the remembered
 subscriptions sends nothing but subscription CreateObjects, at most one each.
 `SubscriptionIO.setOperatingState_ok`: a change that succeeds sent the state read (when it
 waits), the one operating-state request, answered with return value 0, then nothing but reads

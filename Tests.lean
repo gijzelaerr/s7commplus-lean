@@ -2815,6 +2815,67 @@ def le32 (value : Int) : ByteArray :=
 
 def zeros (count : Nat) : ByteArray := ByteArray.mk (Array.replicate count 0)
 
+/-- A controller that lists two data blocks with types, for `testProgramCatalog`: the block of
+    type 78 holds a struct of type 79. `modified` is the time of type 78, `alone` whether it is
+    given when asked for alone, and the session is the list of objects explored. -/
+def fakeProgram (blockName : String) (modified : ByteArray) (alone : Bool) :
+    SessionOps (List UInt32) (Except IO.Error) :=
+  let block (n : UInt32) (name : String) : List Item :=
+    [.objectStart (0x8A0E0000 + n) 2574 0 0 0, .attribute 233 (.scalar (.wstring name.toUTF8)),
+     .attribute 2521 (.scalar (.udint n)), .objectEnd]
+  let type (id : UInt32) (elements : List VartypeElement) (names : List String) (time : Option ByteArray) : List Item :=
+    [.objectStart id 511 0 0 0] ++ (time.map fun time => Item.attribute 529 (.scalar (.blob 0 time))).toList ++
+      [.vartypes { firstPrefix := ByteArray.empty, blocks := [elements] }, .varnames { firstPrefix := ByteArray.empty, blocks := [names.map String.toUTF8] }, .objectEnd]
+  let outer := [testElement 5 17 12 (zeros 12 ++ le32 79 ++ zeros 16), testElement 6 5 8 (zeros 4)]
+  let explored (id : UInt32) (attributes : List UInt32) : Option (List Item) :=
+    if id == ObjectId.thePlcProgram then some (block 1 "A" ++ block 2 blockName)
+    else if id == ObjectId.typeInfoContainer then
+      some (type 78 outer ["s", "n"] (some modified) ++ type 79 [testElement 9 5 8 (zeros 4)] ["x"] none)
+    else if id == 78 then some (type 78 outer ["s", "n"] (if alone || attributes.isEmpty then some modified else none))
+    else if id == 79 then some (type 79 [testElement 9 5 8 (zeros 4)] ["x"] none)
+    else none
+  { readExchange := fun session request =>
+      let id : UInt32 := if request.addresses == [ItemAddress.symbolic 0x8A0E0001 [1]] then 78 else 79
+      pure (session, { returnValue := 0, values := [(1, .scalar (.rid id))], errors := [] })
+    writeExchange := fun _ _ => throw (IO.userError "no writes")
+    explore := fun session id attributes => match explored id attributes with
+      | some items => pure (session ++ [id], items)
+      | none => throw (IO.userError "refused")
+    tryExplore := fun session id attributes => pure (session ++ [id], explored id attributes)
+    getVariable := fun _ _ _ => throw (IO.userError "none")
+    setVariable := fun _ _ _ _ => throw (IO.userError "none")
+    qualifierForm := fun _ => .fixed
+    frameOverhead := fun _ => 0 }
+
+/-- Browsing some blocks, and noticing a changed program (`Browse`). -/
+def testProgramCatalog : IO Unit := do
+  let time (n : UInt8) := bytes #[n]
+  let ops := fakeProgram "B" (time 1) true
+  let names (answer : Except IO.Error (List UInt32 × List Tag)) :=
+    answer.toOption.map fun (asked, tags) => (asked, tags.map (·.name))
+  check (names (ops.tagsOf [] [.number 1]) == some ([ObjectId.thePlcProgram, 78, 79], ["A.s.x", "A.n"]))
+    "one block: its type, then its members' types"
+  check (names (ops.tagsOf [] [.name "B", .number 2]) == some ([ObjectId.thePlcProgram, 79], ["B.x"]))
+    "one block by name and number"
+  check (names (ops.tagsOf [] [.name "C"]) == none && names (ops.tagsOf [] [.number 0]) == none)
+    "an unknown block, and a number that is none"
+  let (_, catalog) ← IO.ofExcept (ops.readCatalog [])
+  check (catalog.tags.map (·.name) == ["A.s.x", "A.n", "B.x"] && catalog.times == [(78, time 1)]) "the whole program"
+  let refreshed (now : SessionOps (List UInt32) (Except IO.Error)) (catalog : ProgramCatalog) :=
+    (now.refreshCatalog [] catalog).toOption
+  check ((refreshed ops catalog).map (fun (asked, fresh) => (asked, fresh.isNone)) ==
+    some ([ObjectId.thePlcProgram, 78], true)) "nothing changed: the list and one time"
+  check ((refreshed (fakeProgram "C" (time 1) true) catalog).bind (·.2) |>.any fun fresh =>
+    fresh.tags.map (·.name) == ["A.s.x", "A.n", "C.x"]) "a renamed block"
+  check ((refreshed (fakeProgram "B" (time 2) true) catalog).bind (·.2) |>.any (·.times == [(78, time 2)]))
+    "a changed type"
+  match (refreshed (fakeProgram "B" (time 1) false) catalog).bind (·.2) with
+  | none => check false "a type that no longer gives its time counts as changed"
+  | some fresh =>
+    check (fresh.times.isEmpty && fresh.silent == [78]) "a silent type is left out"
+    check ((refreshed (fakeProgram "B" (time 1) false) fresh).any (·.2.isNone)) "and checked by the block list only"
+  IO.println "browsing some blocks and program changes: ok"
+
 /-- The tags of a program (`TagTree`): the members of the GT_Scratch_Opt type object, and
     arrays built to s7commplus `parse_offset_info`'s layouts. -/
 def testTags : IO Unit := do
@@ -3216,10 +3277,22 @@ def testSubscriptionClient : IO Unit := do
   check (match sortIncoming none 0x0105 (response "0104") with | .ok .stale => true | _ => false) "a stale reply"
   check (match sortIncoming none 0x0105 (response "8105") with | .ok .reply => true | _ => false)
     "a reply 32768 ahead is not stale"
-  check (subscriptionItems [(0x8A0E0007, [3, 0, 4]), (0x52, [1])] ==
-    [{ referenceId := 1, accessArea := 0x8A0E0007, symbolCrc := 0, accessSubArea := 2550, lids := [3, 0, 4] },
-     { referenceId := 2, accessArea := 0x52, symbolCrc := 0, accessSubArea := 3736, lids := [1] }])
-    "subscription items numbered from 1, DB or controller sub-area"
+  let items := [(0x8A0E0007, [3, 0, 4]), (0x52, [1])].map subscriptionItem
+  check (items ==
+    [{ referenceId := 0, accessArea := 0x8A0E0007, symbolCrc := 0, accessSubArea := 2550, lids := [3, 0, 4] },
+     { referenceId := 0, accessArea := 0x52, symbolCrc := 0, accessSubArea := 3736, lids := [1] }])
+    "subscription items without a reference id, DB or controller sub-area"
+  let ids (items : List Subscription.RefItem) := items.map (·.referenceId)
+  let named (id : UInt32) := { subscriptionItem (0x52, [1]) with referenceId := id }
+  check (ids (Subscription.numberItems (items ++ [named 9] ++ items)) == [1, 2, 9, 4, 5])
+    "items without a reference id get their position"
+  let groups (limit : Nat) (items : List Subscription.RefItem) :=
+    (Subscription.subscriptionGroups 0x70000001 100 10 limit 0 items).toOption.map (·.map ids)
+  let many := (List.range 100).map fun n => subscriptionItem (0x8A0E0007, [UInt32.ofNat (n + 1)])
+  check (groups 0 many == some [(List.range 100).map fun n => UInt32.ofNat (n + 1)]) "no limit: one group"
+  check ((groups 900 many).map (·.map List.length) == some [47, 47, 6]) "100 items need three subscriptions"
+  check (groups 900 [named 2, named 0] == none) "an explicit id that is another item's position is refused"
+  check (groups 900 [] == none && groups 100 many == none) "no items, or an item too large for a request"
 
 /-- Alarms: the CreateObject and EXPLORE payloads s7commplus builds
     (`build_alarm_subscription_request`, `build_alarm_explore_request`), the record of the alarm
@@ -3458,9 +3531,9 @@ def testLifecycle : IO Unit := do
     (Cli.parseCommand ["set-operating-state", "STOP"]).isNone &&
     (Cli.parseCommand ["set-clock", "1"]).isNone &&
     (Cli.parseCommand ["read", "1", "0", "4", "--allow-control"]).isNone) "control commands need --allow-control, and only they take it"
-  let registry := ((SubscriptionRegistry.Registry.register {} 7 1 10 5 100 [(0x8A0E0001, [3])] 20).getD {}).clear
-  check (registry.restorable.map (fun spec => (spec.subscriptionId, spec.variables, spec.cycleMs)) ==
-    [(7, [(0x8A0E0001, [3])], 20)]) "clear remembers variables and cycle for resubscribe"
+  let registry := ((SubscriptionRegistry.Registry.register {} 7 1 10 5 100 [subscriptionItem (0x8A0E0001, [3])] 20).getD {}).clear
+  check (registry.restorable.map (fun spec => (spec.subscriptionId, spec.items, spec.cycleMs)) ==
+    [(7, [subscriptionItem (0x8A0E0001, [3])], 20)]) "clear remembers items and cycle for resubscribe"
   IO.println "lifecycle: ok"
 
 def testExploreXml : IO Unit := do
@@ -3617,6 +3690,7 @@ def main : IO Unit := do
   testTypeInfoLists
   testTypeInfoTree
   testTypeObjects
+  testProgramCatalog
   testTags
   testIntText
   testRenewal

@@ -73,6 +73,9 @@ import LeanS7CommPlus.TlsSession
 import LeanS7CommPlus.TlsSessionIO
 import LeanS7CommPlus.Subscription
 import LeanS7CommPlus.SubscriptionRegistry
+import LeanS7CommPlus.SubscriptionGroups
+import LeanS7CommPlus.Browse
+import LeanS7CommPlus.BrowseAssurance
 import LeanS7CommPlus.TypedWrite
 import LeanS7CommPlus.TagValues
 import LeanS7CommPlus.TagStructures
