@@ -315,13 +315,31 @@ objects of an EXPLORE reply or a notification as `_alarm_from_object` does: the 
 fields as `int()` reads them, the name, the state and the timestamps and associated values of
 the state struct, the HMI info and the texts grouped by language with Python `dict` semantics
 (`alarmRecord_empty`; fuzz and corpus kind `alarmrecords`). Names and texts stay raw UTF-8 and
-the `@N%fmt@` tokens are not interpolated. `Client.subscribeAlarms`, `receiveAlarmNotification`,
+`LeanS7CommPlus.AlarmText` fills in the `@N%fmt@` tokens. `Client.subscribeAlarms`, `receiveAlarmNotification`,
 `unsubscribeAlarms` and `readAlarms` are the client operations; `integration/run.py` reads the
 emulator's (empty) alarm list and sees it refuse an alarm subscription, as it refuses the
 Python client's.
 
 SystemEvents of 16 to 19 bytes are now skipped as s7commplus skips them
 (`systemEventSkippable_spec`); before, only 16-byte ones were.
+
+### Values in alarm texts
+
+Module: `LeanS7CommPlus.AlarmText`.
+
+What s7commplus makes of a text's tokens, `@`, an index, a format such as `%5.2f` and `@`: the
+associated value with that index in Python's `%` formatting, or the token itself when there
+is no such value or the format cannot show it. All of it is integer arithmetic on the exact value
+of a REAL or LREAL. `AlarmText.fill_plain`: a text without `@` stays as it is.
+`AlarmText.fill_token`: a token is replaced on its own, and the texts around it are filled on
+theirs; `AlarmText.replacement_missing` and `AlarmText.replacement_shown` say by what.
+`AlarmText.scaled_close` and `AlarmText.roundDiv_tie`: the digits `%.pf`, `%.pe` and `%.pg`
+show are the nearest ones, a tie going to the even digit. `AlarmText.shortest_readsBack`: the
+digits `%s` shows are read back as the same LREAL. `AlarmText.layout_length`: a value fills at
+least its width. `AlarmText.formatValue_d` and `AlarmText.formatValue_s` give the two commonest formats
+in full. Two limits: `%r` takes every character above U+00FF for printable, and `%c` of a
+surrogate code point leaves the token. The differential fuzzer compares whole texts with
+s7commplus, with values of every datatype and every flag, width, precision and conversion.
 
 ### Inflate
 

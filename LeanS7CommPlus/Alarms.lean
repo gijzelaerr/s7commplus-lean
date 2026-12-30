@@ -27,9 +27,8 @@ integer), the name, the state (`coming` when attribute 2673 is present, else `go
 `unknown` when the state attribute is absent or NULL), the timestamps and associated values
 of the state struct, the HMI info and the texts, grouped by language as `_alarm_texts`
 groups them. The name and the texts are the raw UTF-8 bytes (s7commplus decodes them with
-replacement characters), and the texts are not interpolated: s7commplus replaces each
-`@N%fmt@` token with the associated value N through Python's `%` formatting, which is
-not modelled (`docs/COMPLETENESS.md`).
+replacement characters), and the texts still hold their tokens: s7commplus replaces each `@N%fmt@` with the
+associated value N through Python's `%` formatting, which `LeanS7CommPlus.AlarmText` does.
 -/
 
 namespace LeanS7CommPlus
@@ -219,13 +218,23 @@ structure AlarmRecord where
   timestamp : Option Int
   acknowledgeTimestamp : Option Int
   hmiInfo : ByteArray
-  associatedValues : List ByteArray
+  /-- The associated values: each BLOB's root id, which names its datatype, and its bytes. -/
+  associated : List (UInt32 × ByteArray)
   texts : List AlarmTexts
+
+def AlarmRecord.associatedValues (record : AlarmRecord) : List ByteArray := record.associated.map (·.2)
 
 def blobData : PValue → Option ByteArray
   | .blob _ data => some data
   | .typedBlob _ _ _ data => some data
   | .typedBlobMembers _ _ members => some members
+  | _ => none
+
+/-- A BLOB's root id and bytes. -/
+def blobParts : PValue → Option (UInt32 × ByteArray)
+  | .blob root data => some (root, data)
+  | .typedBlob root _ _ data => some (root, data)
+  | .typedBlobMembers root _ members => some (root, members)
   | _ => none
 
 /-- The value of a member of a struct attribute (the last one with the key), or `none`. -/
@@ -287,7 +296,7 @@ def alarmRecord (items : List Item) : Option AlarmRecord := do
     | some (some v) => pythonInt v
     | _ => none
   let associated := match memberValue members 3476 with
-    | some (some (.blobArray values)) => values.filterMap blobData
+    | some (some (.blobArray values)) => values.filterMap blobParts
     | _ => []
   let name := match attr 233 with
     | none => some ByteArray.empty
@@ -302,7 +311,7 @@ def alarmRecord (items : List Item) : Option AlarmRecord := do
     timestamp := memberInt 3475
     acknowledgeTimestamp := memberInt 3646
     hmiInfo
-    associatedValues := associated
+    associated
     texts := alarmTexts (attr 2715) }
 
 /-- The items of consecutive trees split into one list per top-level object. -/

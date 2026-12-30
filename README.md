@@ -53,7 +53,7 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | Values and object trees | `PValue`, `Tree`, `TypeInfo` | `decodePValue_encode`, `decodePValue_canonical`, `decodeTree_encode`, `decodeTree_canonical`, `decodeVartypeList_canonical` |
 | Frames, fragments, headers | `Frame`, `Fragments`, `Message` | `decodeFrame_canonical`, `decodeFragments_canonical`, `reassemble_bound`, `decodeRequestHeader_canonical` |
 | Reads and writes | `Access`, `Write`, `Batch`, `Multi`, `MultiAssurance` | `decodeReadRequest_canonical`, `decodeWriteRequest_canonical`, `ReadReply.results_spec`, `planRequests_spec`, `readBatch_one_per_item`, `readBatchWith_recorded`, `writeEach_stops` |
-| Notifications and subscriptions | `Notification`, `Alarm`, `Subscription` | `decodeNotification_canonical`, `decodeAlarmNotification_canonical`, `Subscription.decodeReferenceList_canonical` |
+| Notifications and subscriptions | `Notification`, `Alarm`, `AlarmText`, `Subscription` | `decodeNotification_canonical`, `decodeAlarmNotification_canonical`, `AlarmText.fill_token`, `Subscription.decodeReferenceList_canonical` |
 | CPU state, block properties, identification, network parameters | `CpuState`, `BlockProperties`, `Identification`, `Network` | `cpuState_run_iff`, `Network.parametersOf_ok`, `kindOfTypeInfo_global_iff`, `decodeImRecord_canonical` |
 | Session state machines | `Session`, `KeyedSession` | `Session.send_spec`, `Session.receive_spec`, `Session.ready_only_after_setup`, `Session.sendKeyed_spec`, `Keyed.openReply_sound`, `Keyed.finishRenewal_spec` |
 | V3 integrity and IntegrityIds | `Integrity`, `IntegrityId` | `openV3_sealV3`, `openFragments_sound`, `IntegrityCounters.ids_nodup`, `checkReplyIntegrityId_ends` |

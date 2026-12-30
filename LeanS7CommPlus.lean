@@ -18,6 +18,7 @@ import LeanS7CommPlus.Access
 import LeanS7CommPlus.Write
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.Alarm
+import LeanS7CommPlus.AlarmText
 import LeanS7CommPlus.Alarms
 import LeanS7CommPlus.Inflate
 import LeanS7CommPlus.Xml

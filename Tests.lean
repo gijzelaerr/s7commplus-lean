@@ -3270,10 +3270,33 @@ def testAlarms : IO Unit := do
       check (r.associatedValues.length == 6) "associated values"
       check ((r.texts.map (·.languageId)) == [1031, 1033] &&
         (r.texts.map (·.alarmText)) == ["Alarm @1%d@ @5%s@".toUTF8, "Alert".toUTF8]) "alarm texts by language, raw"
+      check ((AlarmText.shownTexts r).map (·.alarmText) == ["Alarm 4 =F6+S2-G1", "Alert"]) "alarm texts with their values"
+      check ((AlarmText.shownTexts r (some [1033])).map (·.languageId) == [1033]) "alarm texts in one language"
     | _ => check false "one alarm record"
   | .error _ => check false "alarm object decodes"
   check (namesS71200 "1;6ES7 214-1AG40-0XB0 ;V4.2" && namesS71200 "  6AG1 212-1BE40-0XB0" &&
     !namesS71200 "1;6ES7 512-1SK01-0AB0 ;V2.9" && !namesS71200 "1;6ES7 SIM-01200-VPLC") "S7-1200 order numbers"
+
+/-- Alarm text tokens, as Python's `%` operator fills them. -/
+def testAlarmText : IO Unit := do
+  let real (bits : Nat) : UInt32 × List UInt8 := (0x02000008, (List.range 4).map fun i => UInt8.ofNat (bits / 256 ^ (3 - i)))
+  let values : List (UInt32 × List UInt8) :=
+    [real 0x41AC0000, (0x02000006, [0, 0, 0x12, 0x34]), (0x02000007, [0xFF, 0xFF, 0xFF, 0xFB]), real 0x7F800000,
+      real 0x3DCCCCCD, (0x02000001, [1]), (0x0200003D, [0x67, 0x3A])]
+  let shows (text expected : String) : IO Unit := do
+    let shown := String.ofList (AlarmText.fill values text.toList)
+    check (shown == expected) s!"alarm text {text}: {shown}"
+  shows "@0%8.2f@ °C, code @1%08X@" "   21.50 °C, code 00001234"
+  shows "@2%+d@|@2%05d@|@2%-5d@|@2%5.3d@" "-5|-0005|-5   | -005"
+  shows "@0%.0f@ @0%e@ @0%g@ @0%d@ @0%s@" "22 2.150000e+01 21.5 21 21.5"
+  shows "@4%s@ @4%.3g@ @4%.20f@" "0.10000000149011612 0.1 0.10000000149011611938"
+  shows "@5%d@ @5%s@ @6%s@ @1%#x@ @0%.1f%%@" "1 True 机 0x1234 21.5%"
+  -- What a format cannot show keeps its token, and so does a value that was not sent.
+  for text in ["@3%d@", "@0%x@", "@9%d@", "@1%b@", "@1%d%d@", "@1d@", "@1%99999d@", "@0000000001%d@", "a@b.c"] do
+    shows text text
+  shows "@3%f@" "inf"
+  let bad := String.ofList (AlarmText.utf8Text ⟨#[0x61, 0xE2, 0x82, 0x62, 0xFF, 0xC3, 0xB6]⟩)
+  check (bad == "a\uFFFDb\uFFFDö") "invalid UTF-8 is replaced as Python replaces it"
 
 /-- Inflate: stored, fixed and dynamic blocks and a preset-dictionary zlib stream, as
     Python's zlib decodes them. -/
@@ -3629,6 +3652,7 @@ def main : IO Unit := do
   testSubscriptionRegistry
   testSubscriptionClient
   testAlarms
+  testAlarmText
   testInflate
   testXml
   testBlockInterface

@@ -1203,6 +1203,102 @@ def alarm_records(data: bytes) -> tuple[str, int]:
     return ";".join(records), offset
 
 
+def alarm_text(rng: random.Random) -> tuple[list[tuple[int, bytes]], str]:
+    """Associated values of every datatype, some with the wrong number of bytes, and a text with tokens for them."""
+    reals = [0.0, -0.0, 0.5, 1.5, 2.5, 21.5, 0.1, -3.14, 1e16, 1e15, 123456.789, 9.995, 0.00012345, 1e-5, 99999.5,
+             1e22, 5e-324, 2.0**-1022, 1.7976931348623157e308, 2.0**52, 2.0**64, float("inf"), float("-inf"), float("nan")]
+
+    def real(width: int) -> bytes:
+        kind = rng.randrange(4)
+        if kind == 0:
+            return rng.randbytes(width)
+        value = rng.choice(reals) if kind == 1 else rng.choice([-1, 1]) * (
+            rng.randrange(10**6) / 10 ** rng.randrange(7) if kind == 2 else 2.0 ** rng.randrange(-140, 128))
+        return struct.pack(">f" if width == 4 else ">d", value if width == 8 or abs(value) < 3e38 or value - value != 0 else 1.0)
+
+    def text(count: int) -> str:
+        return "".join(rng.choice("abc XYZ019'\"\\\n\x07éäß\xad\x85") for _ in range(count))
+
+    values: list[tuple[int, bytes]] = []
+    for _ in range(rng.randrange(1, 6)):
+        root = 0x02000000 + rng.choice([1, 2, 3, 4, 5, 6, 7, 8, 0x13, 0x30, 0x34, 0x35, 0x36, 0x37, 0x3D, 0x3E, 9])
+        kind = root & 0xFF
+        if kind == 0x13:
+            root = rng.choice([root, 0x020A0000 + rng.randrange(256)])
+            shown = text(rng.randrange(6)).encode("latin-1")
+            data = bytes([254, max(0, len(shown) + rng.choice([0, 0, 0, 2, -1]))]) + shown + bytes(rng.randrange(3))
+        elif kind == 0x3E:
+            root = rng.choice([root, 0x020B0000 + rng.randrange(256)])
+            shown = rng.choice([text(rng.randrange(6)).encode("utf-16-be"), "a机😀".encode("utf-16-be"), rng.randbytes(5)])
+            data = struct.pack(">HH", 254, max(0, len(shown) // 2 + rng.choice([0, 0, 0, 1, -1]))) + shown
+        elif kind in (8, 0x30):
+            data = real(4 if kind == 8 else 8)
+        else:
+            size = {4: 2, 5: 2, 0x35: 2, 6: 4, 7: 4, 0x36: 4, 0x3D: 2}.get(kind, 1)
+            data = rng.choice([rng.randbytes(size), bytes(size - 1) + rng.randbytes(1), b"\xff" * size])
+        if rng.random() < 0.05:
+            data = data[:-1] if rng.random() < 0.5 else data + b"\x00"
+        values.append((root, data))
+
+    def token() -> str:
+        flags = "".join(rng.choice("-+ #0") for _ in range(rng.choice([0, 0, 0, 1, 1, 2])))
+        width = rng.choice(["", "", str(rng.randrange(1, 40))] + (["*"] if rng.random() < 0.1 else []))
+        precision = rng.choice(["", "", ".", f".{rng.randrange(8)}", f".{rng.randrange(40)}"])
+        letter = rng.choice(["", "", "", "", "l", "h", "L", "ll"])
+        conversion = rng.choice("dddiuoxXeEfFfgGcrsa%b" + ("y" if rng.random() < 0.1 else ""))
+        spec = f"%{flags}{width}{precision}{letter}{conversion}" + rng.choice(["", "", "", " bar", "%%", "%", "%d", "°C"])
+        if rng.random() < 0.05:
+            spec = rng.choice(["%", "%5", "%.", "5d", "%(a)d", "%-", "%*%", "%.*%", "%%"])
+        index = rng.choice([rng.randrange(6), rng.randrange(6), f"0{rng.randrange(6)}"])
+        return f"@{index}{spec}@"
+
+    parts = [rng.choice(["Pump ", "", "@", "ä", " 50% ", "@1", "1%d@", "机"]) if rng.random() < 0.5 else token()
+             for _ in range(rng.randrange(1, 5))]
+    return values, "".join(parts)
+
+
+def check_alarm_texts(rng: random.Random, count: int) -> None:
+    """Alarm texts with their tokens filled in by the Lean oracle and by _interpolate_associated_values.
+
+    Release 0.11.0 raises OverflowError for some values and builds texts of any width; gijzelaerr/s7commplus-python#351
+    keeps the token instead, and those cases are compared once the installed s7commplus has it."""
+    from s7commplus import alarm as python_alarm
+
+    fixed = hasattr(python_alarm, "_HUGE_CONVERSION")
+    cases: list[tuple[bytes, str]] = []
+    skipped = filled = 0
+    for _ in range(count):
+        values, text = alarm_text(rng)
+        if fixed and rng.random() < 0.03:
+            text += rng.choice(["@0%99999999d@", "@0%.12345f@", "@0123456789%d@", "@\u0661%d@", "@0% 1000s@", "@0%d 12345@"])
+        raw = text.encode() if rng.random() < 0.9 else mutate(rng, text.encode() or b"a")
+        text = raw.decode("utf-8", errors="replace")
+        if not fixed and re.search(r"\d{4}", text):
+            continue
+        try:
+            shown = python_alarm._interpolate_associated_values(text, [python_alarm._Blob(r, v) for r, v in values])
+            expected = shown.encode().hex()
+        except (OverflowError, UnicodeEncodeError):  # the second: %c of a surrogate code point
+            skipped += 1
+            continue
+        if re.search(r"%[^@a-zA-Z%]*[hlL]?r", text) and any(r & 0xFF in (0x3D, 0x3E) or r >> 16 == 0x20B for r, _ in values):
+            continue  # Lean does not know which characters above U+00FF are printable
+        filled += shown != text
+        spec = bytes([len(values)]) + b"".join(struct.pack(">IB", r, len(v)) + v for r, v in values) + raw
+        cases.append((spec, expected))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"alarmtext {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [(spec, expected, line) for (spec, expected), line in zip(cases, lean) if line != f"ok {expected} 0"]
+    print(f"{len(cases)} alarm texts ({filled} with values filled in, {skipped} Python cannot show), {len(wrong)} differ")
+    for spec, expected, line in wrong[:8]:
+        got = bytes.fromhex(line.split(" ")[1]).decode() if line.startswith("ok ") else line
+        print(f"  DIFFERENT {spec!r}: lean {got!r} python {bytes.fromhex(expected).decode()!r}")
+    if len(lean) != len(cases) or wrong or not filled:
+        raise SystemExit(f"{len(wrong)} alarm texts differ")
+
+
 def lean_alarm_records(line: str) -> str:
     """The Lean oracle prints alarm names and texts raw; s7commplus decodes them as UTF-8 with replacement."""
     if not line.startswith("ok "):
@@ -2336,6 +2432,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
     check_structures(rng, 3000)
+    check_alarm_texts(rng, 6000)
     check_registry(rng, 300)
     check_preset_streams()
     check_block_details()

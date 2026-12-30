@@ -838,6 +838,19 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match alarmRecords items with
       | some records => pure (";".intercalate (records.map Cli.alarmRecordText), c.offset)
       | none => throw (.invalidField 0 "an alarm field is not an integer")
+    | "alarmtext" => do
+      -- COUNT, COUNT times a root id, a length and that many bytes, then the text
+      let (count, c) ← cursor.readUInt8
+      let mut c := c
+      let mut values : List (UInt32 × List UInt8) := []
+      for _ in [0:count.toNat] do
+        let (root, c₁) ← c.readUInt32BE
+        let (size, c₂) ← c₁.readUInt8
+        let (value, c₃) ← c₂.readBytes size.toNat
+        values := values ++ [(root, value.toList)]
+        c := c₃
+      let text := AlarmText.utf8Text (data.extract c.offset data.size)
+      pure (toHex (String.ofList (AlarmText.fill values text)).toUTF8, 0)
     | "subdel" => do
       let (id, c) ← cursor.readUInt32BE
       let (form, c) ← c.readUInt8
