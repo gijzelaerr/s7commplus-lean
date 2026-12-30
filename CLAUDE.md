@@ -19,6 +19,8 @@ owner's decisions.
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
 - `LeanS7CommPlus/TagValues.lean`: the values in a tag's bytes as s7commplus's `read_value` and
   `write_value` read and write them; not used by the client.
+- `LeanS7CommPlus/TagStructures.lean`: how they put the leaves of a struct or array together and
+  take such a value apart (`values.assemble`, `values.split`); not used by the client.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.
 - Dependency: [s7-lean](https://github.com/gijzelaerr/s7-lean) for the byte cursor,

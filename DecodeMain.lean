@@ -87,6 +87,10 @@ in the Python reference's representation:
   a tag's raw bytes, as the hex of the bytes `write_value` sends for the value they hold.
 - `tagvalueint`: a software datatype and a signed 17-byte number, as the hex of the bytes
   `write_value` sends for that count.
+- `assemble`: a struct's name (a length byte and UTF-8) and its leaves (a name and a value: `00`
+  and an Int32, or `01` and a byte that is no number), as the value `values.assemble` gives.
+- `split`: a struct's name, a value (as above, or `02` and a date and time, `03` and a `dict`,
+  `04` and a `list`) and the leaf names, as the parts `values.split` gives.
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -181,6 +185,85 @@ in the Python reference's representation:
 -/
 
 open LeanS7 LeanS7CommPlus
+
+/-! Inputs and text of the `assemble` and `split` kinds. -/
+
+def readShortText (c : Cursor) : Except DecodeError (String × Cursor) := do
+  let (length, c) ← c.readUInt8
+  let (raw, c) ← c.readBytes length.toNat
+  let some text := String.fromUTF8? raw | throw (.invalidField 0 "not UTF-8")
+  pure (text, c)
+
+def readTexts : Nat → Cursor → Except DecodeError (List String)
+  | 0, _ => pure []
+  | fuel + 1, c => do
+    if c.offset ≥ c.data.size then return []
+    let (text, c) ← readShortText c
+    pure (text :: (← readTexts fuel c))
+
+def readLeaf (kind : UInt8) (c : Cursor) : Except DecodeError (LeanS7.TagValue.Scalar × Cursor) := do
+  if kind == 0 then
+    let (n, c) ← c.readUInt32BE
+    pure (.int n.toInt32.toInt, c)
+  else
+    let (b, c) ← c.readUInt8
+    pure (.chars [b], c)
+
+def readLeaves : Nat → Cursor → Except DecodeError (List (String × LeanS7.TagValue.Scalar))
+  | 0, _ => pure []
+  | fuel + 1, c => do
+    if c.offset ≥ c.data.size then return []
+    let (name, c) ← readShortText c
+    let (kind, c) ← c.readUInt8
+    let (leaf, c) ← readLeaf kind c
+    pure ((name, leaf) :: (← readLeaves fuel c))
+
+def readMany {α : Type} (read : Cursor → Except DecodeError (α × Cursor)) :
+    Nat → Cursor → Except DecodeError (List α × Cursor)
+  | 0, c => pure ([], c)
+  | count + 1, c => do
+    let (first, c) ← read c
+    let (rest, c) ← readMany read count c
+    pure (first :: rest, c)
+
+def readTree : Nat → Cursor → Except DecodeError (TagStructures.Tree LeanS7.TagValue.Scalar × Cursor)
+  | 0, _ => throw (.invalidField 0 "too deep")
+  | fuel + 1, c => do
+    let (kind, c) ← c.readUInt8
+    match kind with
+    | 2 =>
+      let (fields, c) ← readMany (·.readUInt32BE) 7 c
+      match fields.map (·.toNat) with
+      | [year, month, day, hour, minute, second, micro] =>
+        pure (.moment { year, month, day, hour, minute, second, micro }, c)
+      | _ => throw (.invalidField 0 "date and time")
+    | 3 =>
+      let (count, c) ← c.readUInt8
+      let (members, c) ← readMany (fun c => do
+        let (indexed, c) ← c.readUInt8
+        let (step, c) ← if indexed == 0 then do
+            let (name, c) ← readShortText c
+            pure (TagStructures.Step.member name, c)
+          else do
+            let (indices, c) ← readMany (·.readUInt32BE) indexed.toNat c
+            pure (.index (indices.map (·.toInt32.toInt)), c)
+        let (child, c) ← readTree fuel c
+        pure ((step, child), c)) count.toNat c
+      pure (.dict members, c)
+    | 4 =>
+      let (count, c) ← c.readUInt8
+      let (elements, c) ← readMany (readTree fuel) count.toNat c
+      pure (.list elements, c)
+    | _ =>
+      let (leaf, c) ← readLeaf kind c
+      pure (.leaf leaf, c)
+
+partial def treeText : TagStructures.Tree LeanS7.TagValue.Scalar → String
+  | .leaf (.chars bytes) => "x" ++ String.join (bytes.map toString)
+  | .leaf value => value.text
+  | .moment m => "@" ++ ":".intercalate (m.fields.map toString)
+  | .dict members => "{" ++ String.join (members.map fun (step, child) => step.render ++ "=" ++ treeText child ++ ";") ++ "}"
+  | .list elements => "[" ++ String.join (elements.map fun child => treeText child ++ ";") ++ "]"
 
 def hexValue (c : Char) : Option Nat :=
   if c.isDigit then some (c.toNat - '0'.toNat)
@@ -834,6 +917,19 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       let some raw := (if number < 0 then none else write (.nat number.toNat)) <|> write (.int number)
         | throw (.invalidField 0 "not written")
       pure (toHex (bytes raw.toArray), 0)
+    | "assemble" => do
+      let (pre, c) ← readShortText cursor
+      let leaves ← readLeaves data.size c
+      match TagStructures.assemble pre leaves with
+      | some tree => pure (treeText tree, 0)
+      | none => throw (.invalidField 0 "refused")
+    | "split" => do
+      let (pre, c) ← readShortText cursor
+      let (tree, c) ← readTree data.size c
+      let names ← readTexts data.size c
+      match TagStructures.split pre tree names with
+      | some parts => pure (String.join (parts.map fun (name, part) => name ++ "=" ++ treeText part ++ ";") ++ "end", 0)
+      | none => throw (.invalidField 0 "refused")
     | "incoming" => do
       let (expected, c) ← cursor.readUInt16BE
       let frame := data.extract c.offset data.size

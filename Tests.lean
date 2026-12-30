@@ -3138,6 +3138,27 @@ def testTagValues : IO Unit := do
   check (written 12 0 (.nat 9990) == some "0999" && written 12 0 (.nat 9991) == none)
     "an S5TIME takes whole steps of a time base"
 
+/-- Structs and arrays: s7commplus `values.assemble` and `values.split`. -/
+def testTagStructures : IO Unit := do
+  let leaves : List (String × LeanS7.TagValue.Scalar) :=
+    [("DB.s.n", .nat 7), ("DB.s.a[-1].x", .nat 1), ("DB.s.a[0].x", .nat 2)]
+  match TagStructures.assemble "DB.s" leaves with
+  | some tree@(.dict [(.member "n", .leaf (.nat 7)), (.member "a", .list [.dict [(_, .leaf (.nat 1))], _])]) =>
+    let parts := ((TagStructures.split "DB.s" tree (leaves.map (·.1))).getD []).map fun
+      | (name, .leaf value) => (name, value.text)
+      | (name, _) => (name, "")
+    check (parts == [("DB.s.n", "7"), ("DB.s.a[-1].x", "1"), ("DB.s.a[0].x", "2")])
+      "a struct is taken apart into its leaves"
+    check (TagStructures.split "DB.s" tree ["DB.s.n", "DB.s.a[0].x"]).isNone "an array needs all its elements"
+  | _ => check false "a struct with an array"
+  check (TagStructures.assemble "DB.s" [("DB.s.a", .nat 1), ("DB.s.a.b", .nat 2)]
+    (α := LeanS7.TagValue.Scalar)).isNone "no leaf below a leaf"
+  let dtl := ["YEAR", "MONTH", "DAY", "WEEKDAY", "HOUR", "MINUTE", "SECOND", "NANOSECOND"].zip
+    [2026, 12, 30, 4, 6, 1, 4, 5000]
+  match TagStructures.assemble "DB.t" (dtl.map fun (name, n) => ("DB.t." ++ name, LeanS7.TagValue.Scalar.nat n)) with
+  | some (.moment m) => check (m == ⟨2026, 12, 30, 6, 1, 4, 5⟩) "a DTL is a date and time"
+  | _ => check false "a DTL is a date and time"
+
 /-- The subscription credit frame and the frame sorting of a waiting client. -/
 def testSubscriptionClient : IO Unit := do
   let session : Session := { phase := .ready, sessionId := 0x3a5, sequence := 7 }
@@ -3551,6 +3572,7 @@ def main : IO Unit := do
   testIdentification
   testTypedWrites
   testTagValues
+  testTagStructures
   testSessionInfo
   testControl
   testSubscriptionRegistry
