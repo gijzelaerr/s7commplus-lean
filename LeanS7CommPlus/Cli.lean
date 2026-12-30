@@ -17,6 +17,8 @@ transport:
     write DB START HEX
     browse                             "number name" per data block
     cpu-state                          RUN, STOP or UNKNOWN
+    station-name                       the station name, or an empty line without one
+    network-parameters                 the interface X1's address, mask, router and device name
     block-properties RID               one "field value" line per property sent
     explore-xml RID ZLIB_DICTS_DIR     the first zlib document of the object's EXPLORE reply
     identify                           one "field value" line per identification field read
@@ -123,7 +125,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | program-objects | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | program-objects | cpu-state | station-name | network-parameters | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | " ++
@@ -135,6 +137,8 @@ inductive Command where
   | browse
   | programObjects
   | cpuState
+  | stationName
+  | networkParameters
   | blockProperties (relationId : UInt32) (dictionaries : Option String)
   | comments (dictionaries : String)
   | exploreXml (relationId : UInt32) (dictionaries : String)
@@ -185,6 +189,8 @@ def parseOtherCommand : List String → Option Command
   | ["browse"] => some .browse
   | ["program-objects"] => some .programObjects
   | ["cpu-state"] => some .cpuState
+  | ["station-name"] => some .stationName
+  | ["network-parameters"] => some .networkParameters
   | ["block-properties", rid] => do pure (.blockProperties (← parseId rid) none)
   | ["block-properties", rid, dictionaries] => do pure (.blockProperties (← parseId rid) (some dictionaries))
   | ["comments", dictionaries] => some (.comments dictionaries)
@@ -447,6 +453,19 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
   | .cpuState => do
     let (session, state) ← ops.readCpuState session
     ops.println state.name
+    pure session
+  | .stationName => do
+    let (session, name) ← ops.readStationName session
+    ops.println (escapeField (name.getD ""))
+    pure session
+  | .networkParameters => do
+    let (session, p) ← ops.readNetworkParameters session
+    ops.println s!"address {p.address.text}"
+    ops.println s!"mask {p.mask.text}"
+    ops.println s!"router {p.router.text}"
+    match p.deviceName with
+    | some name => ops.println s!"device-name {String.ofList (name.map fun b => Char.ofNat b.toNat)}"
+    | none => pure ()
     pure session
   | .blockProperties relationId none => do
     let (session, properties) ← ops.readBlockProperties session relationId

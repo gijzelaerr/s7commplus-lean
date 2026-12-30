@@ -347,6 +347,40 @@ theorem readBlockProperties_ok {client next : Client} {relationId : UInt32} {pro
   cases he
   exact ⟨payload, t₀, items, hs, hi, (orFailTextW_ok hc).1⟩
 
+theorem readStationName_sends (client : Client) :
+    Sends (traceOps.readStationName client) (frameOf client (.explore Network.stationId [Network.stationNameAttribute])) :=
+  sends_bind (explore_sends _ _ _) fun ⟨_, _⟩ => silent_bind (silent_orFailText _) fun _ => silent_pure _
+
+theorem readStationName_ok {client next : Client} {name : Option String} {t t' : Trace}
+    (h : traceOps.readStationName client t = .ok (next, name) t') :
+    ∃ payload t₁ items,
+      stepOf client (.explore Network.stationId [Network.stationNameAttribute]) t = .ok (next, payload) t₁ ∧
+      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      Network.stationName items = .ok name := by
+  obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
+  obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
+  obtain ⟨name', t₂, hc, h⟩ := bind_ok h
+  obtain ⟨he, -⟩ := pure_ok h
+  cases he
+  exact ⟨payload, t₀, items, hs, hi, (orFailTextW_ok hc).1⟩
+
+theorem readNetworkParameters_sends (client : Client) :
+    Sends (traceOps.readNetworkParameters client) (frameOf client (.explore Network.parametersId [Network.parametersAttribute])) :=
+  sends_bind (explore_sends _ _ _) fun ⟨_, _⟩ => silent_bind (silent_orFailText _) fun _ => silent_pure _
+
+theorem readNetworkParameters_ok {client next : Client} {parameters : Network.Parameters} {t t' : Trace}
+    (h : traceOps.readNetworkParameters client t = .ok (next, parameters) t') :
+    ∃ payload t₁ items,
+      stepOf client (.explore Network.parametersId [Network.parametersAttribute]) t = .ok (next, payload) t₁ ∧
+      exploreItems payload (next.peer == .controller) next.keyed.isSome = .ok items ∧
+      Network.networkParameters items = .ok parameters := by
+  obtain ⟨⟨stepped, items⟩, t₁, hx, h⟩ := bind_ok h
+  obtain ⟨payload, t₀, hs, hi⟩ := explore_ok hx
+  obtain ⟨parameters', t₂, hc, h⟩ := bind_ok h
+  obtain ⟨he, -⟩ := pure_ok h
+  cases he
+  exact ⟨payload, t₀, items, hs, hi, (orFailTextW_ok hc).1⟩
+
 theorem typeInformation_sends (client : Client) :
     Sends (traceOps.typeInformation client) (frameOf client (.explore ObjectId.typeInfoContainer [])) :=
   sends_bind (explore_sends _ _ _) fun ⟨_, _⟩ => silent_pure _

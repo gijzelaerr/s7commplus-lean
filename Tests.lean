@@ -519,6 +519,56 @@ def testCpuState : IO Unit := do
   check (readCpuState [] matches .error _) "no objects"
   check (readCpuState [.objectStart 53 0 0 0 0, .objectEnd] matches .error _) "another object"
 
+/-- EXPLORE replies of the network parameters of a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1211C
+    FW V4.7 (`fixtures/s7-1200-1500-network-parameters.json`). -/
+def networkReplies : List (String × String) := [
+  ("plc2-1500-v18", "00000000400ba10000004d9c053800a381690015124e6574776f726b20506172616d6574657273a39315000500a393160004" ++
+    "00a39c034014a00100143000001001000000c0a80001ffffff00c0a800fea002000c300600080101000000000000a004001c" ++
+    "a201001801000000000d0000706c63322d313530302d763138000000a005000c30090008010100000000000000a39c044014" ++
+    "a00100143000001001000000c0a80001ffffff00c0a800fea004001ca201001801000000000d0000706c63322d313530302d" ++
+    "76313800000000a39c024014a00100143000001001000000c0a80001ffffff00c0a800fea002000c30060008010100000000" ++
+    "0000a004001ca201001801000000000d0000706c63322d313530302d763138000000a005000c300900080101000000000000" ++
+    "00a200000000"),
+  ("plc1-1200-v47", "000000004010a10000004d9c053000a381690015124e6574776f726b20506172616d6574657273a39315000500a393160004" ++
+    "00a39c034014a00100143000001001000000c0a80001ffffff00c0a800fea002000a30060006010000000000a004001ca201" ++
+    "001801000000000d0000706c63312d313230302d763437000000a005000a30090006010000000000a0060018800000140100" ++
+    "00001001000c01000000020100000000000a00a39c044014a00100143000001001000000c0a80001ffffff00c0a800fea004" ++
+    "001ca201001801000000000d0000706c63312d313230302d76343700000000a39c024014a00100143000001001000000c0a8" ++
+    "0001ffffff00c0a800fea002000c300600080101000000000000a004001ca201001801000000000d0000706c63312d313230" ++
+    "302d763437000000a005000c300900080101000000000000a006001880000014010000001001000c01000000020100000000" ++
+    "000a00a200000000")]
+
+def testNetwork : IO Unit := do
+  let name (text : String) : List UInt8 := text.toList.map fun c => UInt8.ofNat c.toNat
+  for (device, hex) in networkReplies do
+    let expected : Network.Parameters :=
+      { address := ⟨192, 168, 0, 1⟩, mask := ⟨255, 255, 255, 0⟩, router := ⟨192, 168, 0, 254⟩, deviceName := some (name device) }
+    match exploreItems (hexBytes hex) true true with
+    | .ok items =>
+      check (match Network.networkParameters items with | .ok p => p == expected | .error _ => false) s!"network parameters of {device}"
+      check (Network.stationName items matches .error _) s!"{device}: no CPU object in the interface's reply"
+    | .error message => throw <| IO.userError s!"{device}: {message}"
+  let ip := Network.encodeIpRecord ⟨10, 0, 0, 5⟩ ⟨255, 0, 0, 0⟩ ⟨10, 0, 0, 1⟩
+  let refused (entries : List (UInt32 × List UInt8)) (label : String) :=
+    check (Network.parametersOf entries matches .error _) s!"network records refused: {label}"
+  refused [] "none"
+  refused [(4100, Network.encodeNameRecord (name "a"))] "no IP record"
+  refused [(4097, ip.dropLast)] "IP record cut short"
+  refused [(4097, ip ++ [0])] "IP record too long"
+  refused [(4097, ip), (4100, Network.encodeNameRecord (name "abc") ++ [0])] "name record longer than it says"
+  refused [(4097, ip), (4100, Network.encodeNameRecord [200])] "name not ASCII"
+  check (Network.encodeNameRecord (name "abc") ==
+    [0xA2, 1, 0, 12, 1, 0, 0, 0, 0, 3, 0, 0, 0x61, 0x62, 0x63, 0]) "name record bytes"
+  let station (value : List UInt8) := Network.stationName
+    [.objectStart 48 2166 0 0 0, .attribute 233 (.scalar (.wstring ⟨value.toArray⟩)), .objectEnd]
+  let reads (value : List UInt8) (text : String) (label : String) :=
+    check (match station value with | .ok (some name) => name == text | _ => false) s!"station name {label}"
+  reads (name "PLC3-1500-V29") "PLC3-1500-V29" "ASCII"
+  reads [0x46, 0xC3, 0xB6] "Fö" "UTF-8"
+  reads [0x46, 0xF6] "Fö" "Latin-1"
+  reads [0, 0x46, 0, 0xF6, 0, 0] "Fö" "UTF-16"
+  check (Network.stationName [.objectStart 48 2166 0 0 0, .objectEnd] matches .ok none) "no station name"
+
 /-- EXPLORE replies of DB10 (global) and FC60 of a CPU 1512SP F-1 PN FW V1.8.4
     (`fixtures/s7-1500-v1.8-block-properties.json`, from s7commplus
     `tests/fixtures/block_properties_1512sp_v184.py`, commit 2a10ffc). -/
@@ -3220,10 +3270,33 @@ def testAlarms : IO Unit := do
       check (r.associatedValues.length == 6) "associated values"
       check ((r.texts.map (·.languageId)) == [1031, 1033] &&
         (r.texts.map (·.alarmText)) == ["Alarm @1%d@ @5%s@".toUTF8, "Alert".toUTF8]) "alarm texts by language, raw"
+      check ((AlarmText.shownTexts r).map (·.alarmText) == ["Alarm 4 =F6+S2-G1", "Alert"]) "alarm texts with their values"
+      check ((AlarmText.shownTexts r (some [1033])).map (·.languageId) == [1033]) "alarm texts in one language"
     | _ => check false "one alarm record"
   | .error _ => check false "alarm object decodes"
   check (namesS71200 "1;6ES7 214-1AG40-0XB0 ;V4.2" && namesS71200 "  6AG1 212-1BE40-0XB0" &&
     !namesS71200 "1;6ES7 512-1SK01-0AB0 ;V2.9" && !namesS71200 "1;6ES7 SIM-01200-VPLC") "S7-1200 order numbers"
+
+/-- Alarm text tokens, as Python's `%` operator fills them. -/
+def testAlarmText : IO Unit := do
+  let real (bits : Nat) : UInt32 × List UInt8 := (0x02000008, (List.range 4).map fun i => UInt8.ofNat (bits / 256 ^ (3 - i)))
+  let values : List (UInt32 × List UInt8) :=
+    [real 0x41AC0000, (0x02000006, [0, 0, 0x12, 0x34]), (0x02000007, [0xFF, 0xFF, 0xFF, 0xFB]), real 0x7F800000,
+      real 0x3DCCCCCD, (0x02000001, [1]), (0x0200003D, [0x67, 0x3A])]
+  let shows (text expected : String) : IO Unit := do
+    let shown := String.ofList (AlarmText.fill values text.toList)
+    check (shown == expected) s!"alarm text {text}: {shown}"
+  shows "@0%8.2f@ °C, code @1%08X@" "   21.50 °C, code 00001234"
+  shows "@2%+d@|@2%05d@|@2%-5d@|@2%5.3d@" "-5|-0005|-5   | -005"
+  shows "@0%.0f@ @0%e@ @0%g@ @0%d@ @0%s@" "22 2.150000e+01 21.5 21 21.5"
+  shows "@4%s@ @4%.3g@ @4%.20f@" "0.10000000149011612 0.1 0.10000000149011611938"
+  shows "@5%d@ @5%s@ @6%s@ @1%#x@ @0%.1f%%@" "1 True 机 0x1234 21.5%"
+  -- What a format cannot show keeps its token, and so does a value that was not sent.
+  for text in ["@3%d@", "@0%x@", "@9%d@", "@1%b@", "@1%d%d@", "@1d@", "@1%99999d@", "@0000000001%d@", "a@b.c"] do
+    shows text text
+  shows "@3%f@" "inf"
+  let bad := String.ofList (AlarmText.utf8Text ⟨#[0x61, 0xE2, 0x82, 0x62, 0xFF, 0xC3, 0xB6]⟩)
+  check (bad == "a\uFFFDb\uFFFDö") "invalid UTF-8 is replaced as Python replaces it"
 
 /-- Inflate: stored, fixed and dynamic blocks and a preset-dictionary zlib stream, as
     Python's zlib decodes them. -/
@@ -3568,6 +3641,7 @@ def main : IO Unit := do
   testTypedBlobs
   testAlarmNotifications
   testCpuState
+  testNetwork
   testBlockProperties
   testIdentification
   testTypedWrites
@@ -3578,6 +3652,7 @@ def main : IO Unit := do
   testSubscriptionRegistry
   testSubscriptionClient
   testAlarms
+  testAlarmText
   testInflate
   testXml
   testBlockInterface

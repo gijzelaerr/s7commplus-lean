@@ -10,6 +10,7 @@ import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
+import LeanS7CommPlus.Network
 import LeanS7CommPlus.Identification
 import LeanS7CommPlus.SessionInfo
 import LeanS7CommPlus.Control
@@ -1850,6 +1851,20 @@ def readBlockProperties (session : σ) (relationId : UInt32) : m (σ × BlockPro
   let properties ← orFailTextW (LeanS7CommPlus.blockProperties relationId items)
   pure (session, properties)
 
+/-- The station name, from an EXPLORE of the CPU object that asks for its name; `none` when the
+    controller does not send one (s7commplus `get_station_name`). -/
+def readStationName (session : σ) : m (σ × Option String) := do
+  let (session, items) ← ops.explore session Network.stationId [Network.stationNameAttribute]
+  let name ← orFailTextW (Network.stationName items)
+  pure (session, name)
+
+/-- The IP settings and PROFINET device name of the interface X1, from an EXPLORE of its
+    network parameters (s7commplus `get_network_parameters`). -/
+def readNetworkParameters (session : σ) : m (σ × Network.Parameters) := do
+  let (session, items) ← ops.explore session Network.parametersId [Network.parametersAttribute]
+  let parameters ← orFailTextW (Network.networkParameters items)
+  pure (session, parameters)
+
 /-- One identification read: the datatype and value bytes, or `none` when the controller
     refused it. -/
 def readVariableOrRefused (session : σ) (objectId address : UInt32) :
@@ -2005,6 +2020,14 @@ def readCpuState (session : σ) : IO (σ × CpuState) :=
     `block_properties()` sends it (`LeanS7CommPlus.blockProperties`). -/
 def readBlockProperties (session : σ) (relationId : UInt32) : IO (σ × BlockProperties) :=
   (ops σ).readBlockProperties session relationId
+
+/-- Read the station name (`SessionOps.readStationName`). -/
+def readStationName (session : σ) : IO (σ × Option String) :=
+  (ops σ).readStationName session
+
+/-- Read the interface X1's IP settings and PROFINET device name (`SessionOps.readNetworkParameters`). -/
+def readNetworkParameters (session : σ) : IO (σ × Network.Parameters) :=
+  (ops σ).readNetworkParameters session
 
 /-- One identification read: the datatype and value bytes, or `none` when the controller
     refused it (a CPU 1211C refuses some before a password login), as s7commplus

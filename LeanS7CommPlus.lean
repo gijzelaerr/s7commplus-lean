@@ -18,12 +18,14 @@ import LeanS7CommPlus.Access
 import LeanS7CommPlus.Write
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.Alarm
+import LeanS7CommPlus.AlarmText
 import LeanS7CommPlus.Alarms
 import LeanS7CommPlus.Inflate
 import LeanS7CommPlus.Xml
 import LeanS7CommPlus.Comments
 import LeanS7CommPlus.BlockInterface
 import LeanS7CommPlus.CommentResolution
+import LeanS7CommPlus.Network
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects

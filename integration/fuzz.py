@@ -64,7 +64,7 @@ from s7commplus.alarm import (
     build_alarm_subscription_request,
     parse_alarm_notification,
 )
-from s7commplus.block_properties import language_tag, parse_block_properties
+from s7commplus.block_properties import _object_attributes, language_tag, parse_block_properties
 from s7commplus.client import (
     _build_area_read_payload,
     _build_area_write_payload,
@@ -107,6 +107,16 @@ from s7commplus.identification import (
     parse_variable_reply,
 )
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_oms_version, extract_session_version_string
+from s7commplus.network import (
+    NETWORK_PARAMETERS_ATTRIBUTE,
+    NETWORK_PARAMETERS_RID,
+    STATION_NAME_ATTRIBUTE,
+    STATION_RID,
+    NetworkParameters,
+    decode_network_parameter_records,
+    encode_network_parameter_records,
+    parse_network_parameters,
+)
 from s7commplus.protocol import DataType, Ids, ProtocolVersion
 from s7commplus.server import _parse_subscription_object
 from s7commplus.subscription import (
@@ -143,6 +153,8 @@ PYTHON = {
     "reflist": lambda data, offset: reference_list(data),
     "alarm": lambda data, offset: alarm(data),
     "cpustate": lambda data, offset: cpu_state(data),
+    "station": lambda data, offset: station(data),
+    "network": lambda data, offset: network(data),
     "blockprops": lambda data, offset: block_properties(data),
     "varreply": lambda data, offset: (lambda r: (f"{r[0]}/{r[1].hex()}", 0))(parse_variable_reply(data, "fuzz")),
     "clock": lambda data, offset: (clock_microseconds(data), 0),
@@ -1191,6 +1203,102 @@ def alarm_records(data: bytes) -> tuple[str, int]:
     return ";".join(records), offset
 
 
+def alarm_text(rng: random.Random) -> tuple[list[tuple[int, bytes]], str]:
+    """Associated values of every datatype, some with the wrong number of bytes, and a text with tokens for them."""
+    reals = [0.0, -0.0, 0.5, 1.5, 2.5, 21.5, 0.1, -3.14, 1e16, 1e15, 123456.789, 9.995, 0.00012345, 1e-5, 99999.5,
+             1e22, 5e-324, 2.0**-1022, 1.7976931348623157e308, 2.0**52, 2.0**64, float("inf"), float("-inf"), float("nan")]
+
+    def real(width: int) -> bytes:
+        kind = rng.randrange(4)
+        if kind == 0:
+            return rng.randbytes(width)
+        value = rng.choice(reals) if kind == 1 else rng.choice([-1, 1]) * (
+            rng.randrange(10**6) / 10 ** rng.randrange(7) if kind == 2 else 2.0 ** rng.randrange(-140, 128))
+        return struct.pack(">f" if width == 4 else ">d", value if width == 8 or abs(value) < 3e38 or value - value != 0 else 1.0)
+
+    def text(count: int) -> str:
+        return "".join(rng.choice("abc XYZ019'\"\\\n\x07éäß\xad\x85") for _ in range(count))
+
+    values: list[tuple[int, bytes]] = []
+    for _ in range(rng.randrange(1, 6)):
+        root = 0x02000000 + rng.choice([1, 2, 3, 4, 5, 6, 7, 8, 0x13, 0x30, 0x34, 0x35, 0x36, 0x37, 0x3D, 0x3E, 9])
+        kind = root & 0xFF
+        if kind == 0x13:
+            root = rng.choice([root, 0x020A0000 + rng.randrange(256)])
+            shown = text(rng.randrange(6)).encode("latin-1")
+            data = bytes([254, max(0, len(shown) + rng.choice([0, 0, 0, 2, -1]))]) + shown + bytes(rng.randrange(3))
+        elif kind == 0x3E:
+            root = rng.choice([root, 0x020B0000 + rng.randrange(256)])
+            shown = rng.choice([text(rng.randrange(6)).encode("utf-16-be"), "a机😀".encode("utf-16-be"), rng.randbytes(5)])
+            data = struct.pack(">HH", 254, max(0, len(shown) // 2 + rng.choice([0, 0, 0, 1, -1]))) + shown
+        elif kind in (8, 0x30):
+            data = real(4 if kind == 8 else 8)
+        else:
+            size = {4: 2, 5: 2, 0x35: 2, 6: 4, 7: 4, 0x36: 4, 0x3D: 2}.get(kind, 1)
+            data = rng.choice([rng.randbytes(size), bytes(size - 1) + rng.randbytes(1), b"\xff" * size])
+        if rng.random() < 0.05:
+            data = data[:-1] if rng.random() < 0.5 else data + b"\x00"
+        values.append((root, data))
+
+    def token() -> str:
+        flags = "".join(rng.choice("-+ #0") for _ in range(rng.choice([0, 0, 0, 1, 1, 2])))
+        width = rng.choice(["", "", str(rng.randrange(1, 40))] + (["*"] if rng.random() < 0.1 else []))
+        precision = rng.choice(["", "", ".", f".{rng.randrange(8)}", f".{rng.randrange(40)}"])
+        letter = rng.choice(["", "", "", "", "l", "h", "L", "ll"])
+        conversion = rng.choice("dddiuoxXeEfFfgGcrsa%b" + ("y" if rng.random() < 0.1 else ""))
+        spec = f"%{flags}{width}{precision}{letter}{conversion}" + rng.choice(["", "", "", " bar", "%%", "%", "%d", "°C"])
+        if rng.random() < 0.05:
+            spec = rng.choice(["%", "%5", "%.", "5d", "%(a)d", "%-", "%*%", "%.*%", "%%"])
+        index = rng.choice([rng.randrange(6), rng.randrange(6), f"0{rng.randrange(6)}"])
+        return f"@{index}{spec}@"
+
+    parts = [rng.choice(["Pump ", "", "@", "ä", " 50% ", "@1", "1%d@", "机"]) if rng.random() < 0.5 else token()
+             for _ in range(rng.randrange(1, 5))]
+    return values, "".join(parts)
+
+
+def check_alarm_texts(rng: random.Random, count: int) -> None:
+    """Alarm texts with their tokens filled in by the Lean oracle and by _interpolate_associated_values.
+
+    Release 0.11.0 raises OverflowError for some values and builds texts of any width; gijzelaerr/s7commplus-python#351
+    keeps the token instead, and those cases are compared once the installed s7commplus has it."""
+    from s7commplus import alarm as python_alarm
+
+    fixed = hasattr(python_alarm, "_HUGE_CONVERSION")
+    cases: list[tuple[bytes, str]] = []
+    skipped = filled = 0
+    for _ in range(count):
+        values, text = alarm_text(rng)
+        if fixed and rng.random() < 0.03:
+            text += rng.choice(["@0%99999999d@", "@0%.12345f@", "@0123456789%d@", "@\u0661%d@", "@0% 1000s@", "@0%d 12345@"])
+        raw = text.encode() if rng.random() < 0.9 else mutate(rng, text.encode() or b"a")
+        text = raw.decode("utf-8", errors="replace")
+        if not fixed and re.search(r"\d{4}", text):
+            continue
+        try:
+            shown = python_alarm._interpolate_associated_values(text, [python_alarm._Blob(r, v) for r, v in values])
+            expected = shown.encode().hex()
+        except (OverflowError, UnicodeEncodeError):  # the second: %c of a surrogate code point
+            skipped += 1
+            continue
+        if re.search(r"%[^@a-zA-Z%]*[hlL]?r", text) and any(r & 0xFF in (0x3D, 0x3E) or r >> 16 == 0x20B for r, _ in values):
+            continue  # Lean does not know which characters above U+00FF are printable
+        filled += shown != text
+        spec = bytes([len(values)]) + b"".join(struct.pack(">IB", r, len(v)) + v for r, v in values) + raw
+        cases.append((spec, expected))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"alarmtext {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, encoding="utf-8", check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [(spec, expected, line) for (spec, expected), line in zip(cases, lean) if line != f"ok {expected} 0"]
+    print(f"{len(cases)} alarm texts ({filled} with values filled in, {skipped} Python cannot show), {len(wrong)} differ")
+    for spec, expected, line in wrong[:8]:
+        got = bytes.fromhex(line.split(" ")[1]).decode() if line.startswith("ok ") else line
+        print(f"  DIFFERENT {spec!r}: lean {got!r} python {bytes.fromhex(expected).decode()!r}")
+    if len(lean) != len(cases) or wrong or not filled:
+        raise SystemExit(f"{len(wrong)} alarm texts differ")
+
+
 def lean_alarm_records(line: str) -> str:
     """The Lean oracle prints alarm names and texts raw; s7commplus decodes them as UTF-8 with replacement."""
     if not line.startswith("ok "):
@@ -2108,6 +2216,11 @@ def seeds() -> list[tuple[str, bytes]]:
     captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
     for reply in captured["replies"]:
         out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
+    # The network parameters of a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1211C FW V4.7.
+    captured = json.loads((ROOT / "fixtures" / "s7-1200-1500-network-parameters.json").read_text())
+    for reply in captured["replies"]:
+        out.append(("network", bytes.fromhex(reply["hex"])))
+    out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
     # GetMultiVariables replies, after an item count: return value, value list, error list, then
     # the trailing word. A missing DB answered with an empty value and an error, and a partial
     # error with values (s7commplus #129, #130: CPU 1512SP-1 PN FW V2.9), an array value, a
@@ -2184,6 +2297,63 @@ def mutate(rng: random.Random, data: bytes) -> bytes:
     return bytes(buffer)
 
 
+def station(data: bytes) -> tuple[str, int]:
+    """The station name as parse_station_name reads it since gijzelaerr/s7commplus-python#350: as every
+    other object name. Release 0.11.0 still reads it one byte per character."""
+    _class_id, attributes = _object_attributes(data, STATION_RID)
+    found = attributes.get(STATION_NAME_ATTRIBUTE)
+    if found is None:
+        return "-", 0
+    return decode_object_name(decode_pvalue_to_bytes(data, found[2])[0]).encode().hex(), 0
+
+
+def network(data: bytes) -> tuple[str, int]:
+    p = parse_network_parameters(data)
+    name = "-" if p.device_name is None else p.device_name.encode().hex()
+    return f"{p.ip_address}/{p.subnet_mask}/{p.router}/{name}", 0
+
+
+def explored_object(rid: int, class_id: int, attributes: list[tuple[int, bytes]]) -> bytes:
+    """An EXPLORE reply with one object: ReturnValue, ExploreId and IntegrityId, the object, the trailing word."""
+    out = b"\x00\x00\x00\x00\x40\x0b" + b"\xa1" + struct.pack(">I", rid) + vlq.encode_uint32_vlq(class_id) + b"\x00\x00"
+    for key, value in attributes:
+        out += b"\xa3" + vlq.encode_uint32_vlq(key) + value
+    return out + b"\xa2" + bytes(4)
+
+
+def random_station(rng: random.Random) -> bytes:
+    name = rng.choice(["PLC_1", "Förderband", "", "a", "Station 7", "Größe\0", "机器"])
+    raw = name.encode(rng.choice(["utf-8", "utf-16-be"]))
+    if rng.random() < 0.2:
+        raw = rng.randbytes(rng.randrange(8))
+    named = (STATION_NAME_ATTRIBUTE, bytes([0, DataType.WSTRING]) + vlq.encode_uint32_vlq(len(raw)) + raw)
+    other = (7921, bytes([0, DataType.UDINT]) + vlq.encode_uint32_vlq(rng.randrange(1 << 32)))
+    attributes = rng.choice([[named], [other, named], [named, other], [other]])
+    return explored_object(rng.choice([STATION_RID] * 9 + [0x31]), 2166, attributes)
+
+
+def random_network(rng: random.Random) -> bytes:
+    """Network parameter records in any order: as a PLC sends them, some with a field changed, others unknown."""
+    def address() -> str:
+        return ".".join(str(rng.randrange(256)) for _ in range(4))
+
+    name = rng.choice([None, "", "a", "plc_1", "plc-with-a-name-of-sixteen", "x" * 200])
+    records = encode_network_parameter_records(NetworkParameters(address(), address(), address(), name))
+    assert decode_network_parameter_records(records).device_name == name
+    records += [(key, rng.randbytes(rng.randrange(20))) for key in rng.sample([4098, 4101, 4102, 1], rng.randrange(3))]
+    if rng.random() < 0.4:
+        i = rng.randrange(len(records))
+        records[i] = (records[i][0], mutate(rng, records[i][1]) if records[i][1] else b"\x00")
+    if rng.random() < 0.1:
+        records.pop(rng.randrange(len(records)))
+    rng.shuffle(records)
+    value = bytes([0x40, DataType.BLOB]) + b"".join(
+        vlq.encode_uint32_vlq(key) + b"\x00" + vlq.encode_uint32_vlq(len(record)) + record for key, record in records
+    ) + b"\x00"
+    key = rng.choice([NETWORK_PARAMETERS_ATTRIBUTE] * 9 + [3587])
+    return explored_object(NETWORK_PARAMETERS_RID, 3589, [(key, value)])
+
+
 def python_decode(kind: str, data: bytes) -> str:
     try:
         value, consumed = PYTHON[kind](data, 0)
@@ -2218,6 +2388,8 @@ def main() -> None:
     inputs += interface_inputs(rng, 1000, real_interfaces()[0])
     inputs += [("resolve", random_program(rng)) for _ in range(800)]
     inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
+    inputs += [("station", random_station(rng)) for _ in range(800)]
+    inputs += [("network", random_network(rng)) for _ in range(1500)]
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
@@ -2260,6 +2432,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
     check_structures(rng, 3000)
+    check_alarm_texts(rng, 6000)
     check_registry(rng, 300)
     check_preset_streams()
     check_block_details()
