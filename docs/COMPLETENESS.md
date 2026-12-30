@@ -60,7 +60,7 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus-python) package:
   user-defined ID, version and a data block's kind and the FB or UDT it copies (`blockDetails`;
   the CLI's `block-properties RID ZLIB_DICTS_DIR`);
 - read the CPU's identification (the I&M0 to I&M3 records and the module name, a refused
-  read left out) and its clock (GetVarSubstreamed of objects 49 and 50,
+  read or an empty I&M1 to I&M3 record left out) and its clock (GetVarSubstreamed of objects 49 and 50,
   `PlcSession.readIdentification`, `PlcSession.readClock`);
 - read the comments typed in TIA Portal on data block members and process-area tags, as
   s7commplus `get_comments()` resolves them, with the LGPL preset dictionaries passed in at run

@@ -1851,12 +1851,25 @@ def typeInfoIdOf (accessArea : UInt32) (result : Except String Value) : Except S
     | _ => .error s!"LID 1 of access area {accessArea} is not a RID"
 
 /-- What `SessionOps.readImRecord` makes of one I&M read: the record's bytes when it is a
-    BLOB, `none` when the controller refused it. -/
+    BLOB, `none` when the controller refused it. An empty I&M1 to I&M3 record, which a CPU
+    with no project loaded returns, is `none` too (gijzelaerr/s7commplus-python#352). -/
 def imRecordOf (address : UInt32) : Option (UInt8 × ByteArray) → Except String (Option ByteArray)
   | none => .ok none
   | some (datatype, data) =>
-    if datatype = DataType.blob then .ok (some data)
+    if datatype = DataType.blob then
+      .ok (if data.size = 0 ∧ address ≠ im0Address then none else some data)
     else .error s!"I&M record {address} is not a BLOB (datatype {datatype})"
+
+/-- An empty I&M record leaves its fields unset, except I&M0, which `identificationOf`
+    then refuses (`identificationOf_empty_im0`). -/
+theorem imRecordOf_empty (address : UInt32) (h : address ≠ im0Address) :
+    imRecordOf address (some (DataType.blob, ByteArray.empty)) = .ok none := by
+  simp [imRecordOf, h]
+
+/-- Every other BLOB, and any I&M0, reaches the record decoder as it was received. -/
+theorem imRecordOf_blob (address : UInt32) (data : ByteArray) (h : data.size ≠ 0 ∨ address = im0Address) :
+    imRecordOf address (some (DataType.blob, data)) = .ok (some data) := by
+  rcases h with h | h <;> simp [imRecordOf, h]
 
 /-- What `SessionOps.readIdentification` makes of the module-name read: the text of a
     WString, `none` when the controller refused it or it is not UTF-8. -/
@@ -1884,6 +1897,11 @@ def identificationOf (im0 im1 im2 im3 : Option ByteArray) (moduleName : Option S
     im2 := ← imRecordValue "I&M2" im2 (decodeImText im2BlockType im2Widths),
     im3 := ← imRecordValue "I&M3" im3 (decodeImText im3BlockType im3Widths),
     moduleName }
+
+/-- An empty I&M0 record is an error, whatever the other records hold. -/
+theorem identificationOf_empty_im0 (im1 im2 im3 : Option ByteArray) (moduleName : Option String) :
+    ∃ message, identificationOf (some ByteArray.empty) im1 im2 im3 moduleName = .error message :=
+  ⟨_, rfl⟩
 
 /-- What waiting for an operating state needs of time: a monotonic clock in ms, and a sleep. -/
 structure Clock (m : Type → Type) where
@@ -1993,7 +2011,8 @@ def readVariableOrRefused (session : σ) (objectId address : UInt32) :
   let value ← orFailTextW (variableOrRefused payload)
   pure (session, value)
 
-/-- One I&M record of object 49: its bytes, or `none` when the controller refused it. -/
+/-- One I&M record of object 49: its bytes, or `none` when the controller refused it or left
+    an I&M1 to I&M3 record empty. -/
 def readImRecord (session : σ) (address : UInt32) : m (σ × Option ByteArray) := do
   let (session, value) ← ops.readVariableOrRefused session imDataObject address
   let record ← orFailTextW (imRecordOf address value)

@@ -776,7 +776,8 @@ replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
 CPU 1211C FW V4.5.2 are unit tests and seed the differential fuzzer against s7commplus's
 identification parsers. `PlcSession.readIdentification` reads the four records and the
 module name as s7commplus's `read_identification()` does, leaving out a field whose read
-the controller refused, and `PlcSession.readClock` reads the clock; the CLI's `identify`
+the controller refused or whose I&M1 to I&M3 record is empty, as on a CPU with no project loaded
+(`imRecordOf_empty`; an empty I&M0 is an error, `identificationOf_empty_im0`), and `PlcSession.readClock` reads the clock; the CLI's `identify`
 and `clock` print them, checked against the emulator.
 
 ## Sessions
