@@ -1,4 +1,4 @@
-import LeanS7CommPlus.NameTextAssurance
+import LeanS7CommPlus.IntText
 import LeanS7CommPlus.TagValues
 
 /-!

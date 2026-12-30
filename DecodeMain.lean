@@ -91,6 +91,9 @@ in the Python reference's representation:
   and an Int32, or `01` and a byte that is no number), as the value `values.assemble` gives.
 - `split`: a struct's name, a value (as above, or `02` and a date and time, `03` and a `dict`,
   `04` and a `list`) and the leaf names, as the parts `values.split` gives.
+- `tags`: type objects (a count; relation id, size in standard access, vartype list, varname
+  list), roots (a count; name, access area, type-info id) and names (a count), as the text of
+  every tag, their number, `one` or `many` paths per name, and what each name finds.
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -258,6 +261,51 @@ def readTree : Nat → Cursor → Except DecodeError (TagStructures.Tree LeanS7.
       let (leaf, c) ← readLeaf kind c
       pure (.leaf leaf, c)
 
+def toHex (data : ByteArray) : String :=
+  String.join (data.toList.map fun byte =>
+    let digits := Nat.toDigits 16 byte.toNat
+    String.ofList (if digits.length == 1 then '0' :: digits else digits))
+
+def strHex (s : String) : String := toHex s.toUTF8
+
+/-- A text behind its 16-bit length. -/
+def readLongText (c : Cursor) : Except DecodeError (String × Cursor) := do
+  let (size, c) ← c.readUInt16BE
+  let (raw, c) ← c.readBytes size.toNat
+  match String.fromUTF8? raw with
+  | some text => pure (text, c)
+  | none => throw (.invalidField c.offset "text")
+
+def tagText (tag : Tag) : String :=
+  s!"{strHex tag.name}/{accessSequence tag.area tag.lids}/{tag.softdatatype}/{tag.optimized}.{tag.optimizedBit}/" ++
+    s!"{tag.standard}.{tag.standardBit}/{tag.symbolCrc}/" ++
+    ",".intercalate (tag.dimensions.map fun (lower, count) => s!"{lower}+{count}") ++ s!"/{tag.stringLength}"
+
+/-- The tags of a small program (`programTags`), how many there are (`countTags`), whether each
+    name has one path (`onePathPerName`), and the tag each asked name finds (`findTag`). -/
+def programTagsText (cursor : Cursor) : Except DecodeError String := do
+  let (count, c) ← cursor.readUInt8
+  let (types, c) ← readMany (fun c => do
+    let (relationId, c) ← c.readUInt32BE
+    let (size, c) ← c.readUInt32BE
+    let (vartypes, c) ← decodeVartypeList c
+    let (varnames, c) ← decodeVarnameList c
+    pure (({ relationId, vartypes := vartypes.elements, varnames := varnames.names, tcomSize := size.toNat } : TypeObject), c))
+    count.toNat c
+  let (count, c) ← c.readUInt8
+  let (roots, c) ← readMany (fun c => do
+    let (name, c) ← readLongText c
+    let (area, c) ← c.readUInt32BE
+    let (typeId, c) ← c.readUInt32BE
+    pure ((name, area, typeId), c)) count.toNat c
+  let (count, c) ← c.readUInt8
+  let (names, _) ← readMany readLongText count.toNat c
+  let large := types.any (·.vartypes.any (·.offsets.extent.count > 1000))
+  if large || countTags types roots > 5000 then throw (.invalidField 0 "too many tags to list")
+  let found := names.map fun name => ((findTag types roots name).map tagText).getD "none"
+  pure (";".intercalate ((programTags types roots).map tagText ++
+    [toString (countTags types roots), if onePathPerName types roots then "one" else "many"] ++ found))
+
 partial def treeText : TagStructures.Tree LeanS7.TagValue.Scalar → String
   | .leaf (.chars bytes) => "x" ++ String.join (bytes.map toString)
   | .leaf value => value.text
@@ -279,11 +327,6 @@ def parseHex (text : String) : Option ByteArray := do
       pure (UInt8.ofNat (h * 16 + l) :: (← go rest))
     | _ => none
   pure (← go text.toList).toByteArray
-
-def toHex (data : ByteArray) : String :=
-  String.join (data.toList.map fun byte =>
-    let digits := Nat.toDigits 16 byte.toNat
-    String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 /-- The bytes `decode_pvalue_to_bytes` returns for a value. -/
 def pythonRaw : PValue → ByteArray
@@ -489,7 +532,6 @@ def readDbWrites : Nat → Cursor → Except DecodeError (List (ItemAddress × V
     let (rest, cursor) ← readDbWrites count cursor
     pure ((ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)) :: rest, cursor)
 
-def strHex (s : String) : String := toHex s.toUTF8
 
 mutual
 /-- An XML element as `(TAG,NAME=VALUE,...,TEXT,CHILDREN,...,TAIL)`, every string as the hex of
@@ -955,6 +997,7 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match TagStructures.split pre tree names with
       | some parts => pure (String.join (parts.map fun (name, part) => name ++ "=" ++ treeText part ++ ";") ++ "end", 0)
       | none => throw (.invalidField 0 "refused")
+    | "tags" => do pure (← programTagsText cursor, 0)
     | "incoming" => do
       let (expected, c) ← cursor.readUInt16BE
       let frame := data.extract c.offset data.size

@@ -127,31 +127,27 @@ def checkSizes : List UInt32 → List (Except UInt64 ByteArray) → Except Strin
   | _ :: sizes, .error _ :: results => checkSizes sizes results
   | _, _ => .ok ()
 
-/-- The roots of each tag's block, as `resolveTagLeaves` reads them. -/
-def tagRootOf (roots : List (String × UInt32 × UInt32)) (block : String) : Option (UInt32 × UInt32) :=
-  (roots.find? (·.1 == block)).map (·.2)
-
-/-- The access area, LID path and software datatype of each tag, from the roots of their
-    blocks and the type information; the first tag that does not resolve is the error. -/
-def resolveTagsIn (types : List TypeObject) (roots : List (String × UInt32 × UInt32)) (tags : List String) :
-    Except String (List (UInt32 × List UInt32 × UInt8)) :=
-  tags.mapM fun tag =>
-    let (block, name) := splitTag tag
-    match tagRootOf roots block with
-    | none => .error s!"no data block {block}"
-    | some (area, typeId) => (resolveLeaf types typeId name).map fun (lids, softdatatype) => (area, lids, softdatatype)
+/-- The tag with each of `names`, or an error for the first name that no tag, or more than
+    one, has (`resolveTag`). -/
+def resolveTagsIn (types : List TypeObject) (roots : List Root) (names : List String) :
+    Except String (List Tag) :=
+  if onePathPerName types roots then
+    names.mapM fun name => match findTag types roots name with
+      | some tag => .ok tag
+      | none => .error s!"no tag {name}"
+  else names.mapM (resolveTag types roots)
 
 /-- The values s7commplus `write_tags` sends for resolved tags and their raw bytes: each
     in the write form of its software datatype (`writeForm`, `typedValue`). The first tag
     without a form, or whose bytes do not fit it, is the error, and nothing is sent. -/
-def tagWriteValues (leaves : List (UInt32 × List UInt32 × UInt8)) (names : List String)
-    (data : List ByteArray) : Except String (List (UInt32 × List UInt32 × Value)) :=
-  ((leaves.zip names).zip data).mapM fun (((area, lids, softdatatype), name), bytes) =>
-    match writeForm softdatatype with
-    | none => .error s!"No S7CommPlus wire datatype mapping for: {name}"
+def tagWriteValues (tags : List Tag) (data : List ByteArray) :
+    Except String (List (UInt32 × List UInt32 × Value)) :=
+  (tags.zip data).mapM fun (tag, bytes) =>
+    match writeForm tag.softdatatype with
+    | none => .error s!"No S7CommPlus wire datatype mapping for: {tag.name}"
     | some form => match typedValue form bytes with
-      | .ok value => .ok (area, lids, value)
-      | .error error => .error s!"{name}: {repr error}"
+      | .ok value => .ok (tag.area, tag.lids, value)
+      | .error error => .error s!"{tag.name}: {repr error}"
 
 /-- The variables `writeTagsTyped` writes: each resolved tag with its given value. -/
 def typedTagVariables (variables : List (UInt32 × List UInt32)) (values : List (String × Value)) :
@@ -204,37 +200,28 @@ def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 �
   ops.writeItems session (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
     limits
 
-/-- The type-info id of the block of each tag in `tags` whose block is not in `roots`
-    yet, in order of first mention, added to `roots`. An unknown block throws. -/
-def tagRoots (blocks : List (UInt32 × String × UInt32)) :
-    σ → List (String × UInt32 × UInt32) → List String → m (σ × List (String × UInt32 × UInt32))
-  | session, roots, [] => pure (session, roots)
-  | session, roots, tag :: rest =>
-    let block := (splitTag tag).1
-    if roots.any (·.1 == block) then tagRoots blocks session roots rest
-    else match blocks.find? (·.2.1 == block) with
-      | none => failW s!"no data block {block}"
-      | some (area, _, _) => do
-        let (session, typeId) ← ops.typeInfoId session area
-        tagRoots blocks session (roots ++ [(block, area, typeId)]) rest
-
-/-- The access area, LID path and software datatype of each tag name,
-    `Block.Member[index]...`, in order. The data-block list and the type information are
-    read once, and each block's type-info id once. An unknown block throws before its
-    type-info id would be read; a name that does not resolve throws after the type
-    information is read, before anything else. -/
-def resolveTagLeaves (session : σ) (tags : List String) :
-    m (σ × List (UInt32 × List UInt32 × UInt8)) := do
+/-- The tag with each of `names`, `Block.Member[index]...`, in order. The data-block list and
+    the type information are read once, and the type-info id of each block that can hold one of
+    the tags. A name that does not resolve throws before anything else is sent. -/
+def resolveTagLeaves (session : σ) (names : List String) : m (σ × List Tag) := do
   let (session, blocks) ← ops.listDataBlocks session
-  let (session, roots) ← tagRoots ops blocks session [] tags
+  let (session, roots) ← leafRoots ops session [] (tagBlocks blocks names)
   let (session, types) ← ops.typeInformation session
-  let resolved ← orFailTextW (resolveTagsIn types roots tags)
+  let resolved ← orFailTextW (resolveTagsIn types (roots ++ processAreaRoots) names)
   pure (session, resolved)
 
 /-- The access area and LID path of each tag name; see `resolveTagLeaves`. -/
-def resolveTags (session : σ) (tags : List String) : m (σ × List (UInt32 × List UInt32)) := do
-  let (session, leaves) ← ops.resolveTagLeaves session tags
-  pure (session, leaves.map fun (area, lids, _) => (area, lids))
+def resolveTags (session : σ) (names : List String) : m (σ × List (UInt32 × List UInt32)) := do
+  let (session, tags) ← ops.resolveTagLeaves session names
+  pure (session, tags.map fun tag => (tag.area, tag.lids))
+
+/-- Read one tag by name: the resolution, then a symbolic read of its own (s7commplus
+    `read_tag`). -/
+def readTag (session : σ) (name : String) : m (σ × Value) := do
+  let (session, tags) ← ops.resolveTagLeaves session [name]
+  match tags with
+  | [tag] => ops.readSymbolic session tag.area tag.lids
+  | _ => failW s!"no tag {name}"
 
 /-- Read several tags by name in as few requests as `limits` allow (s7commplus
     `read_tags`): per tag, its value or its PLC error. -/
@@ -249,9 +236,8 @@ def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
     throws before anything is written. -/
 def writeTags (session : σ) (values : List (String × ByteArray)) (limits : BatchLimits := {}) :
     m (σ × List (Option UInt64)) := do
-  let names := values.map (·.1)
-  let (session, leaves) ← ops.resolveTagLeaves session names
-  let variables ← orFailTextW (tagWriteValues leaves names (values.map (·.2)))
+  let (session, tags) ← ops.resolveTagLeaves session (values.map (·.1))
+  let variables ← orFailTextW (tagWriteValues tags (values.map (·.2)))
   ops.writeSymbolicMulti session variables limits
 
 /-- Write typed values to several tags by name, with the PValue type given rather than
@@ -297,11 +283,13 @@ def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 �
     (limits : BatchLimits := {}) : IO (σ × List (Option UInt64)) :=
   (ops σ).writeSymbolicMulti session variables limits
 
-/-- The access area, LID path and software datatype of each tag name
-    (`SessionOps.resolveTagLeaves`). -/
-def resolveTagLeaves (session : σ) (tags : List String) :
-    IO (σ × List (UInt32 × List UInt32 × UInt8)) :=
-  (ops σ).resolveTagLeaves session tags
+/-- The tag with each name (`SessionOps.resolveTagLeaves`). -/
+def resolveTagLeaves (session : σ) (names : List String) : IO (σ × List Tag) :=
+  (ops σ).resolveTagLeaves session names
+
+/-- Read a tag by name (`SessionOps.readTag`). -/
+def readTag (session : σ) (name : String) : IO (σ × Value) :=
+  (ops σ).readTag session name
 
 /-- The access area and LID path of each tag name (`SessionOps.resolveTags`). -/
 def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) :=
@@ -347,6 +335,12 @@ def Client.readSymbolicMulti (client : Client) (variables : List (UInt32 × List
 def Client.writeSymbolicMulti (client : Client) (variables : List (UInt32 × List UInt32 × Value))
     (limits : BatchLimits := {}) : IO (Client × List (Option UInt64)) :=
   PlcSession.writeSymbolicMulti client variables limits
+
+def Client.resolveTagLeaves (client : Client) (names : List String) : IO (Client × List Tag) :=
+  PlcSession.resolveTagLeaves client names
+
+def Client.readTag (client : Client) (name : String) : IO (Client × Value) :=
+  PlcSession.readTag client name
 
 def Client.resolveTags (client : Client) (tags : List String) :
     IO (Client × List (UInt32 × List UInt32)) :=

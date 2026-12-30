@@ -2815,114 +2815,102 @@ def le32 (value : Int) : ByteArray :=
 
 def zeros (count : Nat) : ByteArray := ByteArray.mk (Array.replicate count 0)
 
-/-- Tag names to LID paths (`Symbols`): the members of the GT_Scratch_Opt type object, and
+/-- The tags of a program (`TagTree`): the members of the GT_Scratch_Opt type object, and
     arrays built to s7commplus `parse_offset_info`'s layouts. -/
-def testSymbolNames : IO Unit := do
+def testTags : IO Unit := do
   let payload := hexBytes ("00" ++ "000000c9" ++ "05" ++ "a1" ++ "00000219" ++ "8419" ++ "00" ++ "00") ++
     hexBytes gtScratchOptTypeObject ++ hexBytes ("a2" ++ "00000000")
   let scratch ← match typeObjects payload true true with
     | .ok types => pure types
     | .error e => throw <| IO.userError e
   let gt : UInt32 := 3906512275
-  check ((resolveName scratch gt "Flag0").toOption == some [9]) "Flag0 is LID 9"
-  check ((resolveName scratch gt "Counter").toOption == some [11]) "Counter is LID 11"
-  check ((resolveName scratch gt "WLabel").toOption == some [17]) "a WSTRING (selector 9) is a scalar"
-  check ((resolveName scratch gt "Nope").toOption.isNone) "an unknown member is refused"
-  check ((resolveName scratch gt "Counter[1]").toOption.isNone) "a scalar takes no index"
-  check ((resolveName scratch gt "Counter.Bit").toOption.isNone) "a scalar has no members"
-  check ((resolveName scratch gt "").toOption.isNone) "an empty name matches no member here"
+  let roots : List Root := [("DB", 0x8A0E0001, gt)]
+  let lids (types : List TypeObject) (roots : List Root) (name : String) : Option (List UInt32) :=
+    (resolveTag types roots name).toOption.map (·.lids)
+  check (lids scratch roots "DB.Flag0" == some [9]) "Flag0 is LID 9"
+  check (lids scratch roots "DB.Counter" == some [11]) "Counter is LID 11"
+  check (lids scratch roots "DB.WLabel" == some [17]) "a WSTRING (selector 9) is a scalar"
+  for bad in ["DB.Nope", "DB.Counter[1]", "DB.Counter.Bit", "DB.", "DB", "", "DC.Counter", "DB.Counter."] do
+    check (lids scratch roots bad == none) s!"{bad} is no tag"
+  let tags := programTags scratch roots
+  check (tags.map (·.name) == ["DB.Flag0", "DB.Flag1", "DB.Counter", "DB.Total", "DB.Ratio",
+    "DB.Precise", "DB.Letter", "DB.Label", "DB.WLabel", "DB.Duration", "DB.AlarmTrigger", "DB.AlarmValue"])
+    "GT_Scratch_Opt has twelve tags, in order"
+  -- the addresses s7commplus browse() gives: STRING[20] Label and WSTRING[10] WLabel behind the numbers
+  check (tags.map (·.optimized) == [58, 59, 32, 16, 20, 8, 60, 61, 34, 24, 83, 28]) "optimized byte addresses"
+  check (tags.map (·.standard) == [0, 0, 2, 4, 8, 12, 20, 22, 44, 68, 72, 74]) "standard byte addresses"
+  check (tags.map (·.standardBit) == tags.map fun _ => 0) "a BBOOL has no standard bit"
+  check ((tags.filter (·.stringLength != 0)).map (fun t => (t.name, t.stringLength)) == [("DB.Label", 20), ("DB.WLabel", 10)])
+    "declared lengths"
+  check ((programTags scratch roots).all fun tag => (resolveTag scratch roots tag.name).toOption == some tag)
+    "every tag resolves to itself"
   let unnamed : TypeObject :=
     { relationId := 78
       vartypes := [testElement 5 17 12 (zeros 12 ++ le32 3906512275 ++ zeros 16)]
       varnames := [ByteArray.empty] }
-  check ((resolveName (unnamed :: scratch) 78 ".Counter").toOption == some [5, 11])
+  check (lids (unnamed :: scratch) [("DB", 1, 78)] "DB..Counter" == some [5, 11])
     "a member without a name, as s7commplus writes it (`..`)"
-  check ((leaves scratch gt).map (·.name) == [".Flag0", ".Flag1", ".Counter", ".Total", ".Ratio",
-    ".Precise", ".Letter", ".Label", ".WLabel", ".Duration", ".AlarmTrigger", ".AlarmValue"])
-    "GT_Scratch_Opt has twelve leaves, in order"
-  check ((leaves scratch gt).all fun leaf => (resolveName scratch gt (leaf.name.drop 1).toString).toOption == some leaf.lids)
-    "every leaf resolves to its own LIDs"
   -- arrays: a DINT[-2..2] (selector 10), a BOOL[0..2, 1..2] (selector 11), and an array
-  -- of two GT_Scratch_Opt structs from index 1 (selector 13)
-  let dints := testElement 30 7 10 (zeros 12 ++ le32 (-2) ++ le32 5)
-  let bools := testElement 31 1 11 (zeros 12 ++ le32 6 ++ le32 6 ++
+  -- of two GT_Scratch_Opt structs from index 1 (selector 13), 76 bytes each in standard access
+  let dints := testElement 30 7 10 (zeros 4 ++ le32 100 ++ le32 200 ++ le32 (-2) ++ le32 5)
+  let bools := testElement 31 1 11 (zeros 4 ++ le32 120 ++ le32 220 ++ le32 6 ++ le32 6 ++
     le32 0 ++ le32 1 ++ zeros 16 ++ le32 3 ++ le32 2 ++ zeros 16)
-  let structs := testElement 32 17 13 (zeros 12 ++ le32 1 ++ le32 2 ++ zeros 8 ++ le32 3906512275 ++ zeros 16)
+  let structs := testElement 32 17 13 (zeros 4 ++ le32 300 ++ le32 400 ++ le32 1 ++ le32 2 ++ zeros 4 ++ le32 84 ++
+    le32 3906512275 ++ zeros 16)
   let holder : TypeObject :=
     { relationId := 77
       vartypes := [dints, bools, structs]
       varnames := ["Dints", "Bools", "Items"].map String.toUTF8 }
-  let types := holder :: scratch
-  check ((resolveName types 77 "Dints[-2]").toOption == some [30, 0]) "the first element of an array from -2"
-  check ((resolveName types 77 "Dints[2]").toOption == some [30, 4]) "the last element of an array from -2"
-  check ((resolveName types 77 "Dints[3]").toOption.isNone) "an index past the end is refused"
-  check ((resolveName types 77 "Dints").toOption.isNone) "an array needs an index"
+  let types := holder :: scratch.map fun type => { type with tcomSize := 76 }
+  let roots : List Root := [("DB.1", 0x8A0E0001, 77)]
+  check (lids types roots "DB.1.Dints[-2]" == some [30, 0]) "the first element of an array from -2"
+  check (lids types roots "DB.1.Dints[2]" == some [30, 4]) "the last element of an array from -2"
   -- s7commplus labels a multi-dimensional element last dimension first: [i1, i0]
-  check ((resolveName types 77 "Bools[1,0]").toOption == some [31, 0]) "BOOL[0,1] (first row)"
-  check ((resolveName types 77 "Bools[2,1]").toOption == some [31, 9]) "BOOL rows start on multiples of 8"
-  check ((resolveName types 77 "Bools[1]").toOption.isNone) "a two-dimensional array needs two indices"
-  check ((resolveName types 77 "Items[2].Counter").toOption == some [32, 1, 1, 11]) "a member of a struct element"
-  check ((resolveName types 77 "Items[1]").toOption.isNone) "a struct element needs a member"
-  let names := (leaves types 77).map (·.name)
-  check (names.take 8 == [".Dints[-2]", ".Dints[-1]", ".Dints[0]", ".Dints[1]", ".Dints[2]",
-    ".Bools[1,0]", ".Bools[1,1]", ".Bools[1,2]"]) "array leaves are labelled as s7commplus does"
-  check (((leaves types 77).filter (·.name.startsWith ".Bools")).map (·.lids) ==
-    [[31, 0], [31, 1], [31, 2], [31, 8], [31, 9], [31, 10]]) "BOOL access ids skip to the next row"
-  check (names.length == 5 + 6 + 2 * 12) "every element and member is a leaf"
-  check ((leaves types 77).all fun leaf => (resolveName types 77 (leaf.name.drop 1).toString).toOption == some leaf.lids)
-    "every array leaf resolves to its own LIDs"
-  check (decide (TypesResolvable types) && decide (TypesResolvable scratch))
-    "the test types meet `leaves_resolve`'s condition: distinct member names, supported shapes"
-  check ((leaves types 77).all fun leaf =>
-      (resolveLeaf types 77 (leaf.name.drop 1).toString).toOption == some (leaf.lids, leaf.softdatatype))
-    "every array leaf resolves to its own software datatype"
-  check (decide (NamesPlain types)) "the test types meet `leaves_resolve_name`'s condition: no . or [ in names"
+  check (lids types roots "DB.1.Bools[1,0]" == some [31, 0]) "BOOL[0,1] (first row)"
+  check (lids types roots "DB.1.Bools[2,1]" == some [31, 9]) "BOOL rows start on multiples of 8"
+  check (lids types roots "DB.1.Items[2].Counter" == some [32, 1, 1, 11]) "a member of a struct element"
+  for bad in ["DB.1.Dints[3]", "DB.1.Dints", "DB.1.Bools[1]", "DB.1.Items[1]", "DB.1.Dints[02]", "DB.1.Dints[ 2]",
+      "DB.1.Dints[2", "DB.1.Dints[2]]", "DB.1.Dints[+2]", "DB.1.Bools[2,3]"] do
+    check (lids types roots bad == none) s!"{bad} is no tag"
+  let tags := programTags types roots
+  check ((tags.take 8).map (·.name) == ["DB.1.Dints[-2]", "DB.1.Dints[-1]", "DB.1.Dints[0]", "DB.1.Dints[1]",
+    "DB.1.Dints[2]", "DB.1.Bools[1,0]", "DB.1.Bools[1,1]", "DB.1.Bools[1,2]"]) "elements are labelled as s7commplus does"
+  check ((tags.take 5).map (fun t => (t.optimized, t.standard)) == [(100, 200), (104, 204), (108, 208), (112, 212), (116, 216)])
+    "a DINT element every four bytes"
+  let elements := (tags.drop 5).take 6
+  check (elements.map (·.lids) == [[31, 0], [31, 1], [31, 2], [31, 8], [31, 9], [31, 10]])
+    "BOOL access ids skip to the next row"
+  check (elements.map (fun t => (t.standard, t.standardBit)) == [(220, 0), (220, 1), (220, 2), (221, 0), (221, 1), (221, 2)])
+    "BOOLs of standard access are packed, each row from a new byte"
+  check (elements.all (·.dimensions == [(0, 3), (1, 2)])) "the dimensions of the array"
+  match resolveTag types roots "DB.1.Items[2].Counter" with
+  | .ok tag => check (tag.optimized == 300 + 84 + 32 && tag.standard == 400 + 76 + 2) "a member of the second struct"
+  | .error e => throw <| IO.userError e
+  check (tags.length == 5 + 6 + 2 * 12 && countTags types roots == tags.length) "every element and member is a tag"
+  check (tags.all fun tag => (resolveTag types roots tag.name).toOption == some tag) "every tag resolves to itself"
+  check (decide (TypesRegular types)) "the test types meet the theorems' condition"
   check (accessSequence 0x8a0e005a [32, 1, 1, 11] == "8A0E005A.20.1.1.B") "access sequence in hex"
+  -- names that hold a `.` or `[`: found as long as only one path gives them
+  let int (lid : UInt32) := testElement lid 5 8 (zeros 4)
+  let part : TypeObject := { relationId := 80, vartypes := [int 1], varnames := ["b".toUTF8] }
+  let dotted (names : List String) : TypeObject :=
+    { relationId := 79
+      vartypes := [testElement 7 17 12 (zeros 12 ++ le32 80 ++ zeros 16), int 8]
+      varnames := names.map String.toUTF8 }
+  let roots : List Root := [("DB", 0x8A0E0001, 79)]
+  let plain := [dotted ["s.x", "y[1]"], part]
+  check (onePathPerName plain roots && lids plain roots "DB.s.x.b" == some [7, 1] && lids plain roots "DB.y[1]" == some [8])
+    "member names may hold a dot or a bracket"
+  let twice := [dotted ["a", "a.b"], part]
+  check (!onePathPerName twice roots && lids twice roots "DB.a.b" == none) "a name with two paths is refused"
+  check ((programTags twice roots).map (·.name) == ["DB.a.b", "DB.a.b"]) "both tags are listed"
+  check (tagBlocks [(1, "DB", 1), (2, "DB.a", 2), (3, "D", 3)] ["DB.a.b"] == [(1, "DB", 1), (2, "DB.a", 2)])
+    "the blocks that can hold a tag"
 
-/-- `parseName` before it worked on characters: `String.splitOn`, `String.toInt?` and
-    `String.trimAscii`. The character parser must accept exactly what this accepted. -/
-def parseNameStrings (text : String) : Option (List NameStep) :=
-  (text.splitOn ".").mapM fun part =>
-    match part.splitOn "[" with
-    | [name] => some { name, indices := [] }
-    | [name, rest] =>
-      if !rest.endsWith "]" then none
-      else
-        (((rest.dropEnd 1).toString).splitOn ",").mapM (fun (index : String) => index.trimAscii.toString.toInt?)
-          |>.map fun indices => { name, indices }
-    | _ => none
-
-def nameSteps (result : Option (List NameStep)) : Option (List (String × List Int)) :=
-  result.map (·.map fun step => (step.name, step.indices))
-
-/-- Tag-name text splits into steps, and the character parser agrees with the string one. -/
-def testParseName : IO Unit := do
-  check (nameSteps (parseName "A.B[1].C[2,3]") == some [("A", []), ("B", [1]), ("C", [2, 3])]) "steps and indices"
-  check (nameSteps (parseName "Alarm..Id") == some [("Alarm", []), ("", []), ("Id", [])]) "a member without a name"
-  check (nameSteps (parseName "A[ 1 ,\t-2 ]") == some [("A", [1, -2])]) "whitespace around an index"
-  check (nameSteps (parseName "A[1_000]") == some [("A", [1000])]) "underscores between digits, as toInt?"
-  for bad in ["A[1", "A[1]x", "A[[1]", "A[]", "A[-]", "A[_1]", "A[1_]", "A[1__0]", "A[+1]", "A[1]]"] do
-    check (parseName bad).isNone s!"{bad} is refused"
-  let steps : List NameStep := [{ name := "Items", indices := [-2, 0, 17] }, { name := "", indices := [] },
-    { name := "Counter", indices := [] }]
-  check (nameSteps (parseName (stepsText steps)) == nameSteps (some steps)) "parseName reads back stepsText"
-  let alphabet : Array Char := #['a', '.', '[', ']', ',', '-', '_', '0', '7', ' ', '\t', '+', 'é']
-  let digits : Array Char := #['0', '7', '-', ',', ' ', '_', '9', ']', '.']
-  let mut seed : Nat := 1
-  let mut disagree := 0
-  let mut withIndices := 0
-  for round in [0:40000] do
-    let mut text := if round % 2 == 0 then "" else "a["
-    for _ in [0:round % 11] do
-      seed := (seed * 1103515245 + 12345) % 2147483648
-      let chars := if round % 4 == 1 then digits else alphabet
-      text := text.push chars[(seed / 65536) % chars.size]!
-    if round % 4 == 1 then text := text.push ']'
-    let ours := nameSteps (parseName text)
-    if ours != nameSteps (parseNameStrings text) then disagree := disagree + 1
-    if (ours.getD []).any (·.2 != []) then withIndices := withIndices + 1
-  check (disagree == 0) s!"the character parser agrees with the string parser ({disagree} differ)"
-  check (withIndices > 500) s!"the generated names include indices ({withIndices})"
+/-- An integer's text is read back; what `String.toInt?` refuses is refused. -/
+def testIntText : IO Unit := do
+  for text in ["0", "-7", "12", "007", "1_000", "-", "", "+1", "_1", "1_", "1__0", "a", "--1", " 1"] do
+    check (parseIntChars text.toList == text.toInt?) s!"{text} is read as String.toInt? reads it"
 
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
     (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
@@ -3139,6 +3127,10 @@ def testCliCommands : IO Unit := do
   check (Cli.parseLimits ["--max-items", "x"]).isNone "a limit that is not a number"
   check (Cli.resultLine (.error 0xAFF4830002ECFF9C) == "error 0xAFF4830002ECFF9C") "item errors print in hex"
 
+def writeTag (lid : UInt32) (softdatatype : UInt8) (name : String) : Tag :=
+  { name, area := 0x8A0E0001, lids := [lid], softdatatype, optimized := 0, optimizedBit := 0, standard := 0,
+    standardBit := 0, symbolCrc := 0, dimensions := [], stringLength := 0 }
+
 /-- Typed tag writes: the write forms of s7commplus `write_tags` and the values built from
     raw bytes (s7commplus `encode_pvalue_typed`, `encode_pvalue_array`). -/
 def testTypedWrites : IO Unit := do
@@ -3156,9 +3148,9 @@ def testTypedWrites : IO Unit := do
   check (encoded 7 (hexBytes "0102") == none) "a DINT needs four bytes"
   check (encoded 17 (hexBytes "00") == none) "a STRUCT has no write form"
   check (writeForm 67 == none) "a DTL has no write form: it is written member by member"
-  check ((tagWriteValues [(0x8A0E0001, [1], 7)] ["DB.x"] [hexBytes "0102"]).toOption.isNone)
+  check ((tagWriteValues [writeTag 1 7 "DB.x"] [hexBytes "0102"]).toOption.isNone)
     "bytes that do not fit the form stop the batch"
-  check ((tagWriteValues [(0x8A0E0001, [1], 7), (0x8A0E0001, [2], 3)] ["DB.x", "DB.c"]
+  check ((tagWriteValues [writeTag 1 7 "DB.x", writeTag 2 3 "DB.c"]
       [hexBytes "00000001", hexBytes "41"]).toOption ==
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"
@@ -3625,8 +3617,8 @@ def main : IO Unit := do
   testTypeInfoLists
   testTypeInfoTree
   testTypeObjects
-  testSymbolNames
-  testParseName
+  testTags
+  testIntText
   testRenewal
   testS71500Controller
   testV2Session

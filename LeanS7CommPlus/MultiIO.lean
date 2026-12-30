@@ -18,12 +18,13 @@ makes of that request), and what the result was made of:
   and in order, and nothing else; a write's every reply listed no error for its request as
   a whole. `MultiIO.readDbMulti_ok` and the other batch operations are these.
 * `MultiIO.resolveTagLeaves_ok` — resolving tag names sends the data-block list, one read
-  of LID 1 for each distinct block, in order of first mention (`tagRootAreas`), and the
-  type information, and the result is what `resolveTagsIn` makes of those replies.
+  of LID 1 for each data block that can hold one of the tags (`tagBlocks`), and the type
+  information, and the result is what `resolveTagsIn` makes of those replies; with
+  `MultiIO.resolveTagsIn_only` each tag is the only one of the program with its name.
 * `MultiIO.readTags_ok`, `MultiIO.writeTags_ok`, `MultiIO.writeTagsTyped_ok` — the
   resolution, then the planned batch of the resolved variables; a write by raw bytes sends
   nothing after the resolution unless `tagWriteValues` gave every tag its typed value.
-* `MultiIO.symbolTable_ok`, `MultiIO.readTag_ok`, `MultiIO.allLeaves_ok` — the tag list
+* `MultiIO.readTag_ok` — the resolution, then one read. `MultiIO.allTags_ok` — the tag list
   reads LID 1 of exactly the data blocks with a number and an area, in the listed order.
 * `MultiIO.readIdentification_ok` — the I&M0 to I&M3 records and the module name, five
   GetVarSubstreamed requests in this order.
@@ -426,217 +427,7 @@ theorem writeSymbolicMulti_ok {client next : Client} {variables : List (UInt32 �
 
 /-! ## Tags by name -/
 
-/-- The access areas whose LID 1 `tagRoots` reads: the block of each tag not in `seen`
-    yet, in order of first mention, up to the first block that is not listed. -/
-def tagRootAreas (blocks : List (UInt32 × String × UInt32)) : List String → List String → List UInt32
-  | _, [] => []
-  | seen, tag :: rest =>
-    let block := (splitTag tag).1
-    if seen.any (· == block) then tagRootAreas blocks seen rest
-    else match blocks.find? (·.2.1 == block) with
-      | none => []
-      | some (area, _, _) => area :: tagRootAreas blocks (seen ++ [block]) rest
-
-theorem tagRoots_sent (blocks : List (UInt32 × String × UInt32)) :
-    ∀ {tags : List String} {client next : Client} {roots roots' : List (String × UInt32 × UInt32)} {t t' : Trace},
-      SessionOps.tagRoots traceOps blocks client roots tags t = .ok (next, roots') t' →
-      SentRequests t t' ((tagRootAreas blocks (roots.map (·.1)) tags).map (typeInfoRequest client.qualifierForm)) ∧
-        SameKind client next
-  | [], client, next, roots, roots', t, t', h => by
-    simp only [SessionOps.tagRoots] at h
-    obtain ⟨he, rfl⟩ := pure_ok h
-    cases he
-    exact ⟨sentRequests_nil rfl, .refl _⟩
-  | tag :: rest, client, next, roots, roots', t, t', h => by
-    simp only [SessionOps.tagRoots] at h
-    have hany : (roots.map (·.1)).any (· == (splitTag tag).1) = roots.any (·.1 == (splitTag tag).1) := by
-      simp [List.any_map, Function.comp_def]
-    simp only [tagRootAreas, hany]
-    split at h
-    · rename_i hin
-      simp only [hin, ↓reduceIte]
-      exact tagRoots_sent blocks h
-    · rename_i hin
-      simp only [hin, Bool.false_eq_true, ↓reduceIte]
-      cases hf : blocks.find? (·.2.1 == (splitTag tag).1) with
-      | none => rw [hf] at h; exact absurd h failW_not_ok
-      | some found =>
-        obtain ⟨area, name, number⟩ := found
-        rw [hf] at h
-        obtain ⟨⟨stepped, typeId⟩, t₁, hx, h⟩ := bind_ok h
-        obtain ⟨s₁, k₁⟩ := typeInfoId_sent hx
-        obtain ⟨s₂, k₂⟩ := tagRoots_sent blocks h
-        simp only [List.map_append, List.map_cons, List.map_nil] at s₂
-        rw [k₁.qualifierForm] at s₂
-        exact ⟨sentRequests_append s₁ s₂, k₁.trans k₂⟩
-
-/-- The requests that resolving `tags` sends, the data blocks listed as `blocks`: the
-    data-block list, LID 1 of each distinct block, the type information. -/
-def resolveRequests (form : QualifierForm) (blocks : List (UInt32 × String × UInt32)) (tags : List String) :
-    List Request :=
-  [dataBlocksRequest] ++ (tagRootAreas blocks [] tags).map (typeInfoRequest form) ++ [typeInformationRequest]
-
-/-- Resolving tag names sends the data-block list, then one read of LID 1 for each
-    distinct block of the tags, in order of first mention, then the type information, and
-    nothing else; its result is what `resolveTagsIn` makes of the type information and the
-    blocks' type-info ids. -/
-theorem resolveTagLeaves_ok {client next : Client} {tags : List String}
-    {leaves : List (UInt32 × List UInt32 × UInt8)} {t t' : Trace}
-    (h : traceOps.resolveTagLeaves client tags t = .ok (next, leaves) t') :
-    ∃ blocks roots types,
-      SentRequests t t' (resolveRequests client.qualifierForm blocks tags) ∧ SameKind client next ∧
-      resolveTagsIn types roots tags = .ok leaves := by
-  unfold SessionOps.resolveTagLeaves at h
-  obtain ⟨⟨c₁, blocks⟩, t₁, h₁, h⟩ := bind_ok h
-  obtain ⟨⟨c₂, roots⟩, t₂, h₂, h⟩ := bind_ok h
-  obtain ⟨⟨c₃, types⟩, t₃, h₃, h⟩ := bind_ok h
-  obtain ⟨resolved, t₄, h₄, h⟩ := bind_ok h
-  obtain ⟨he, rfl⟩ := pure_ok h
-  cases he
-  obtain ⟨s₁, k₁⟩ := listDataBlocks_sent h₁
-  obtain ⟨s₂, k₂⟩ := tagRoots_sent blocks h₂
-  obtain ⟨s₃, k₃⟩ := typeInformation_sent h₃
-  obtain ⟨hr, ht₄⟩ := orFailTextW_ok h₄
-  rw [k₁.qualifierForm] at s₂
-  refine ⟨blocks, roots, types, ?_, k₁.trans (k₂.trans k₃), hr⟩
-  exact sentRequests_silent (sentRequests_append (sentRequests_append s₁ s₂) s₃) (by rw [ht₄])
-
-theorem resolveTags_ok {client next : Client} {tags : List String}
-    {variables : List (UInt32 × List UInt32)} {t t' : Trace}
-    (h : traceOps.resolveTags client tags t = .ok (next, variables) t') :
-    ∃ blocks roots types leaves,
-      SentRequests t t' (resolveRequests client.qualifierForm blocks tags) ∧ SameKind client next ∧
-      resolveTagsIn types roots tags = .ok leaves ∧
-      variables = leaves.map fun (area, lids, _) => (area, lids) := by
-  unfold SessionOps.resolveTags at h
-  obtain ⟨⟨c₁, leaves⟩, t₁, h₁, h⟩ := bind_ok h
-  obtain ⟨he, rfl⟩ := pure_ok h
-  cases he
-  obtain ⟨blocks, roots, types, s, k, hr⟩ := resolveTagLeaves_ok h₁
-  exact ⟨blocks, roots, types, leaves, s, k, hr, rfl⟩
-
-/-- Reading tags by name sends the resolution, then the planned reads of the resolved
-    variables, and nothing else. -/
-theorem readTags_ok {client next : Client} {tags : List String} {limits : BatchLimits}
-    {results : List ItemResult} {t t' : Trace}
-    (h : traceOps.readTags client tags limits t = .ok (next, results) t') :
-    ∃ blocks roots types leaves requests,
-      resolveTagsIn types roots tags = .ok leaves ∧
-      planReads limits client.frameOverhead client.qualifierForm
-        (leaves.map fun (area, lids, _) => ItemAddress.symbolic area lids) = .ok requests ∧
-      SentRequests t t' (resolveRequests client.qualifierForm blocks tags ++ requests.map .read) ∧
-      SameKind client next := by
-  unfold SessionOps.readTags at h
-  obtain ⟨⟨c₁, variables⟩, t₁, h₁, h₂⟩ := bind_ok h
-  obtain ⟨blocks, roots, types, leaves, s₁, k₁, hr, hvar⟩ := resolveTags_ok h₁
-  subst hvar
-  obtain ⟨requests, hp, s₂, k₂⟩ := readSymbolicMulti_ok h₂
-  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
-  refine ⟨blocks, roots, types, leaves, requests, hr, ?_, sentRequests_append s₁ s₂, k₁.trans k₂⟩
-  simpa [List.map_map, Function.comp_def] using hp
-
-/-- Writing tags by name from raw bytes sends the resolution, then, only when
-    `tagWriteValues` gives every tag its typed value, the planned writes of exactly those
-    values, and nothing else. -/
-theorem writeTags_ok {client next : Client} {values : List (String × ByteArray)} {limits : BatchLimits}
-    {errors : List (Option UInt64)} {t t' : Trace}
-    (h : traceOps.writeTags client values limits t = .ok (next, errors) t') :
-    ∃ blocks roots types leaves variables requests,
-      resolveTagsIn types roots (values.map (·.1)) = .ok leaves ∧
-      tagWriteValues leaves (values.map (·.1)) (values.map (·.2)) = .ok variables ∧
-      planWrites limits client.frameOverhead client.qualifierForm
-        (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value)) = .ok requests ∧
-      SentRequests t t' (resolveRequests client.qualifierForm blocks (values.map (·.1)) ++ requests.map .write) ∧
-      SameKind client next := by
-  unfold SessionOps.writeTags at h
-  obtain ⟨⟨c₁, leaves⟩, t₁, h₁, h⟩ := bind_ok h
-  obtain ⟨blocks, roots, types, s₁, k₁, hr⟩ := resolveTagLeaves_ok h₁
-  obtain ⟨variables, t₂, h₂, h⟩ := bind_ok h
-  obtain ⟨hv, ht₂⟩ := orFailTextW_ok h₂
-  cases ht₂
-  obtain ⟨requests, hp, s₂, k₂⟩ := writeSymbolicMulti_ok h
-  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
-  exact ⟨blocks, roots, types, leaves, variables, requests, hr, hv, hp, sentRequests_append s₁ s₂, k₁.trans k₂⟩
-
-/-- Writing typed values to tags by name sends the resolution, then the planned writes of
-    the given values to the resolved variables, and nothing else. -/
-theorem writeTagsTyped_ok {client next : Client} {values : List (String × Value)} {limits : BatchLimits}
-    {errors : List (Option UInt64)} {t t' : Trace}
-    (h : traceOps.writeTagsTyped client values limits t = .ok (next, errors) t') :
-    ∃ blocks roots types leaves requests,
-      resolveTagsIn types roots (values.map (·.1)) = .ok leaves ∧
-      planWrites limits client.frameOverhead client.qualifierForm
-        ((typedTagVariables (leaves.map fun (area, lids, _) => (area, lids)) values).map
-          fun (area, lids, value) => (ItemAddress.symbolic area lids, value)) = .ok requests ∧
-      SentRequests t t' (resolveRequests client.qualifierForm blocks (values.map (·.1)) ++ requests.map .write) ∧
-      SameKind client next := by
-  unfold SessionOps.writeTagsTyped at h
-  obtain ⟨⟨c₁, variables⟩, t₁, h₁, h₂⟩ := bind_ok h
-  obtain ⟨blocks, roots, types, leaves, s₁, k₁, hr, hvar⟩ := resolveTags_ok h₁
-  subst hvar
-  obtain ⟨requests, hp, s₂, k₂⟩ := writeSymbolicMulti_ok h₂
-  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
-  exact ⟨blocks, roots, types, leaves, requests, hr, hp, sentRequests_append s₁ s₂, k₁.trans k₂⟩
-
-/-! ## One tag, and the tag list -/
-
-/-- Looking up one data block's symbols sends the data-block list, the read of the
-    block's LID 1 and the type information, and nothing else. -/
-theorem symbolTable_ok {client next : Client} {block : String} {area typeId : UInt32}
-    {types : List TypeObject} {t t' : Trace}
-    (h : traceOps.symbolTable client block t = .ok (next, area, typeId, types) t') :
-    SentRequests t t' [dataBlocksRequest, typeInfoRequest client.qualifierForm area, typeInformationRequest] ∧
-      SameKind client next := by
-  unfold SessionOps.symbolTable at h
-  obtain ⟨⟨c₁, blocks⟩, t₁, h₁, h₂⟩ := bind_ok h
-  obtain ⟨s₁, k₁⟩ := listDataBlocks_sent h₁
-  dsimp only at h₂
-  cases hf : blocks.find? (·.2.1 == block) with
-  | none => rw [hf] at h₂; exact absurd h₂ failW_not_ok
-  | some found =>
-    obtain ⟨area', name, number⟩ := found
-    rw [hf] at h₂
-    obtain ⟨⟨c₂, typeId'⟩, t₂, h₃, h₄⟩ := bind_ok h₂
-    obtain ⟨⟨c₃, types'⟩, t₃, h₅, h₆⟩ := bind_ok h₄
-    obtain ⟨he, ht'⟩ := pure_ok h₆
-    cases he
-    obtain ⟨s₂, k₂⟩ := typeInfoId_sent h₃
-    obtain ⟨s₃, k₃⟩ := typeInformation_sent h₅
-    rw [k₁.qualifierForm] at s₂
-    exact ⟨sentRequests_silent (sentRequests_append (sentRequests_append s₁ s₂) s₃) (by rw [ht']),
-      k₁.trans (k₂.trans k₃)⟩
-
-/-- Reading one tag by name sends the block's symbol lookup, then one symbolic read of the
-    tag's LIDs as `resolveName` gives them, and nothing else. -/
-theorem readTag_ok {client next : Client} {tag : String} {value : Value} {t t' : Trace}
-    (h : traceOps.readTag client tag t = .ok (next, value) t') :
-    ∃ area typeId types lids,
-      resolveName types typeId (splitTag tag).2 = .ok lids ∧
-      SentRequests t t' [dataBlocksRequest, typeInfoRequest client.qualifierForm area, typeInformationRequest,
-        .read (blobReadRequest client.qualifierForm (ItemAddress.symbolic area lids))] ∧
-      SameKind client next := by
-  unfold SessionOps.readTag at h
-  generalize hp : splitTag tag = parts at h
-  obtain ⟨block, name⟩ := parts
-  dsimp only
-  obtain ⟨⟨c₁, area, typeId, types⟩, t₁, h₁, h₂⟩ := bind_ok h
-  obtain ⟨s₁, k₁⟩ := symbolTable_ok h₁
-  dsimp only at h₂
-  cases hr : resolveName types typeId name with
-  | error message => rw [hr] at h₂; exact absurd h₂ failW_not_ok
-  | ok lids =>
-    rw [hr] at h₂
-    unfold SessionOps.readSymbolic at h₂
-    obtain ⟨⟨c₂, result⟩, t₂, h₃, h₄⟩ := bind_ok h₂
-    obtain ⟨s₂, k₂⟩ := readSymbolicResult_sent h₃
-    obtain ⟨v, t₃, h₅, h₆⟩ := bind_ok h₄
-    obtain ⟨he, ht'⟩ := pure_ok h₆
-    cases he
-    rw [k₁.qualifierForm] at s₂
-    exact ⟨area, typeId, types, lids, hr,
-      sentRequests_silent (sentRequests_append s₁ s₂) (by rw [← ht', (orFailTextW_ok h₅).2]), k₁.trans k₂⟩
-
-/-- The access areas whose LID 1 `allLeaves` reads: those of the listed blocks with a
+/-- The access areas whose LID 1 `leafRoots` reads: those of the listed blocks with a
     number and an area, in the listed order. -/
 def leafRootAreas (blocks : List (UInt32 × String × UInt32)) : List UInt32 :=
   (blocks.filter fun (area, _, number) => !(number == 0 || area == 0)).map (·.1)
@@ -675,17 +466,194 @@ theorem leafRoots_sent :
       refine ⟨?_, k₁.trans k₂⟩
       simpa [leafRootAreas, List.filter_cons, hc] using hs
 
+/-- The requests that resolving `names` sends, the data blocks listed as `blocks`: the
+    data-block list, LID 1 of each block that can hold one of the tags, the type information. -/
+def resolveRequests (form : QualifierForm) (blocks : List (UInt32 × String × UInt32)) (names : List String) :
+    List Request :=
+  [dataBlocksRequest] ++ (leafRootAreas (tagBlocks blocks names)).map (typeInfoRequest form) ++ [typeInformationRequest]
+
+/-- Resolving tag names sends the data-block list, then one read of LID 1 for each data block
+    that can hold one of them, in the listed order, then the type information, and nothing
+    else; its result is what `resolveTagsIn` makes of the type information, the type-info ids
+    of those blocks and the process areas. -/
+theorem resolveTagLeaves_ok {client next : Client} {names : List String} {tags : List Tag} {t t' : Trace}
+    (h : traceOps.resolveTagLeaves client names t = .ok (next, tags) t') :
+    ∃ blocks roots types,
+      SentRequests t t' (resolveRequests client.qualifierForm blocks names) ∧ SameKind client next ∧
+      resolveTagsIn types (roots ++ processAreaRoots) names = .ok tags := by
+  unfold SessionOps.resolveTagLeaves at h
+  obtain ⟨⟨c₁, blocks⟩, t₁, h₁, h⟩ := bind_ok h
+  obtain ⟨⟨c₂, roots⟩, t₂, h₂, h⟩ := bind_ok h
+  obtain ⟨⟨c₃, types⟩, t₃, h₃, h⟩ := bind_ok h
+  obtain ⟨resolved, t₄, h₄, h⟩ := bind_ok h
+  obtain ⟨he, rfl⟩ := pure_ok h
+  cases he
+  obtain ⟨s₁, k₁⟩ := listDataBlocks_sent h₁
+  obtain ⟨s₂, k₂⟩ := leafRoots_sent h₂
+  obtain ⟨s₃, k₃⟩ := typeInformation_sent h₃
+  obtain ⟨hr, ht₄⟩ := orFailTextW_ok h₄
+  rw [k₁.qualifierForm] at s₂
+  refine ⟨blocks, roots, types, ?_, k₁.trans (k₂.trans k₃), hr⟩
+  exact sentRequests_silent (sentRequests_append (sentRequests_append s₁ s₂) s₃) (by rw [ht₄])
+
+/-- `resolveTagsIn` gives, for each name, the tag `resolveTag` gives. -/
+theorem resolveTagsIn_eq (types : List TypeObject) (roots : List Root) (names : List String) :
+    resolveTagsIn types roots names = names.mapM (resolveTag types roots) := by
+  unfold resolveTagsIn
+  split
+  · rename_i h
+    congr 1
+    funext name
+    simp only [resolveTag, h, ite_true]
+    cases findTag types roots name <;> rfl
+  · rfl
+
+theorem mapM_ok {α β ε : Type} {f : α → Except ε β} : ∀ {l : List α} {out : List β},
+    l.mapM f = .ok out → out.length = l.length ∧ ∀ entry ∈ l.zip out, f entry.1 = .ok entry.2
+  | [], out, h => by cases h; simp
+  | a :: l, out, h => by
+    rw [List.mapM_cons] at h
+    simp only [bind, Except.bind] at h
+    split at h
+    · cases h
+    · rename_i b hb
+      split at h
+      · cases h
+      · rename_i rest hrest
+        cases h
+        obtain ⟨h1, h2⟩ := mapM_ok hrest
+        refine ⟨by simp [h1], fun entry he => ?_⟩
+        rcases List.mem_cons.mp he with rfl | he
+        · exact hb
+        · exact h2 entry he
+
+/-- **Tags are resolved to the only variables with their names**: each resolved tag is a tag of
+    the program with the name asked for, and no other tag of the program has that name. -/
+theorem resolveTagsIn_only {types : List TypeObject} (hr : TypesRegular types) {roots : List Root}
+    {names : List String} {tags : List Tag} (h : resolveTagsIn types roots names = .ok tags) :
+    tags.length = names.length ∧ ∀ entry ∈ names.zip tags,
+      entry.2 ∈ programTags types roots ∧ entry.2.name = entry.1 ∧
+        ∀ other ∈ programTags types roots, other.name = entry.1 → other = entry.2 := by
+  rw [resolveTagsIn_eq] at h
+  obtain ⟨h1, h2⟩ := mapM_ok h
+  exact ⟨h1, fun entry he => resolveTag_only types hr roots entry.1 entry.2 (h2 entry he)⟩
+
+theorem resolveTags_ok {client next : Client} {names : List String}
+    {variables : List (UInt32 × List UInt32)} {t t' : Trace}
+    (h : traceOps.resolveTags client names t = .ok (next, variables) t') :
+    ∃ blocks roots types tags,
+      SentRequests t t' (resolveRequests client.qualifierForm blocks names) ∧ SameKind client next ∧
+      resolveTagsIn types (roots ++ processAreaRoots) names = .ok tags ∧
+      variables = tags.map fun tag => (tag.area, tag.lids) := by
+  unfold SessionOps.resolveTags at h
+  obtain ⟨⟨c₁, tags⟩, t₁, h₁, h⟩ := bind_ok h
+  obtain ⟨he, rfl⟩ := pure_ok h
+  cases he
+  obtain ⟨blocks, roots, types, s, k, hr⟩ := resolveTagLeaves_ok h₁
+  exact ⟨blocks, roots, types, tags, s, k, hr, rfl⟩
+
+/-- Reading tags by name sends the resolution, then the planned reads of the resolved
+    variables, and nothing else. -/
+theorem readTags_ok {client next : Client} {tags : List String} {limits : BatchLimits}
+    {results : List ItemResult} {t t' : Trace}
+    (h : traceOps.readTags client tags limits t = .ok (next, results) t') :
+    ∃ blocks roots types leaves requests,
+      resolveTagsIn types (roots ++ processAreaRoots) tags = .ok leaves ∧
+      planReads limits client.frameOverhead client.qualifierForm
+        (leaves.map fun tag => ItemAddress.symbolic tag.area tag.lids) = .ok requests ∧
+      SentRequests t t' (resolveRequests client.qualifierForm blocks tags ++ requests.map .read) ∧
+      SameKind client next := by
+  unfold SessionOps.readTags at h
+  obtain ⟨⟨c₁, variables⟩, t₁, h₁, h₂⟩ := bind_ok h
+  obtain ⟨blocks, roots, types, leaves, s₁, k₁, hr, hvar⟩ := resolveTags_ok h₁
+  subst hvar
+  obtain ⟨requests, hp, s₂, k₂⟩ := readSymbolicMulti_ok h₂
+  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
+  refine ⟨blocks, roots, types, leaves, requests, hr, ?_, sentRequests_append s₁ s₂, k₁.trans k₂⟩
+  simpa [List.map_map, Function.comp_def] using hp
+
+/-- Writing tags by name from raw bytes sends the resolution, then, only when
+    `tagWriteValues` gives every tag its typed value, the planned writes of exactly those
+    values, and nothing else. -/
+theorem writeTags_ok {client next : Client} {values : List (String × ByteArray)} {limits : BatchLimits}
+    {errors : List (Option UInt64)} {t t' : Trace}
+    (h : traceOps.writeTags client values limits t = .ok (next, errors) t') :
+    ∃ blocks roots types leaves variables requests,
+      resolveTagsIn types (roots ++ processAreaRoots) (values.map (·.1)) = .ok leaves ∧
+      tagWriteValues leaves (values.map (·.2)) = .ok variables ∧
+      planWrites limits client.frameOverhead client.qualifierForm
+        (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value)) = .ok requests ∧
+      SentRequests t t' (resolveRequests client.qualifierForm blocks (values.map (·.1)) ++ requests.map .write) ∧
+      SameKind client next := by
+  unfold SessionOps.writeTags at h
+  obtain ⟨⟨c₁, leaves⟩, t₁, h₁, h⟩ := bind_ok h
+  obtain ⟨blocks, roots, types, s₁, k₁, hr⟩ := resolveTagLeaves_ok h₁
+  obtain ⟨variables, t₂, h₂, h⟩ := bind_ok h
+  obtain ⟨hv, ht₂⟩ := orFailTextW_ok h₂
+  cases ht₂
+  obtain ⟨requests, hp, s₂, k₂⟩ := writeSymbolicMulti_ok h
+  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
+  exact ⟨blocks, roots, types, leaves, variables, requests, hr, hv, hp, sentRequests_append s₁ s₂, k₁.trans k₂⟩
+
+/-- Writing typed values to tags by name sends the resolution, then the planned writes of
+    the given values to the resolved variables, and nothing else. -/
+theorem writeTagsTyped_ok {client next : Client} {values : List (String × Value)} {limits : BatchLimits}
+    {errors : List (Option UInt64)} {t t' : Trace}
+    (h : traceOps.writeTagsTyped client values limits t = .ok (next, errors) t') :
+    ∃ blocks roots types leaves requests,
+      resolveTagsIn types (roots ++ processAreaRoots) (values.map (·.1)) = .ok leaves ∧
+      planWrites limits client.frameOverhead client.qualifierForm
+        ((typedTagVariables (leaves.map fun tag => (tag.area, tag.lids)) values).map
+          fun (area, lids, value) => (ItemAddress.symbolic area lids, value)) = .ok requests ∧
+      SentRequests t t' (resolveRequests client.qualifierForm blocks (values.map (·.1)) ++ requests.map .write) ∧
+      SameKind client next := by
+  unfold SessionOps.writeTagsTyped at h
+  obtain ⟨⟨c₁, variables⟩, t₁, h₁, h₂⟩ := bind_ok h
+  obtain ⟨blocks, roots, types, leaves, s₁, k₁, hr, hvar⟩ := resolveTags_ok h₁
+  subst hvar
+  obtain ⟨requests, hp, s₂, k₂⟩ := writeSymbolicMulti_ok h₂
+  rw [k₁.qualifierForm, k₁.frameOverhead] at hp
+  exact ⟨blocks, roots, types, leaves, requests, hr, hp, sentRequests_append s₁ s₂, k₁.trans k₂⟩
+
+/-! ## One tag, and the tag list -/
+
+/-- Reading one tag by name sends the resolution, then one symbolic read of the LIDs of the
+    tag it gave, and nothing else. -/
+theorem readTag_ok {client next : Client} {name : String} {value : Value} {t t' : Trace}
+    (h : traceOps.readTag client name t = .ok (next, value) t') :
+    ∃ blocks roots types tag,
+      resolveTagsIn types (roots ++ processAreaRoots) [name] = .ok [tag] ∧
+      SentRequests t t' (resolveRequests client.qualifierForm blocks [name] ++
+        [.read (blobReadRequest client.qualifierForm (ItemAddress.symbolic tag.area tag.lids))]) ∧
+      SameKind client next := by
+  unfold SessionOps.readTag at h
+  obtain ⟨⟨c₁, tags⟩, t₁, h₁, h₂⟩ := bind_ok h
+  obtain ⟨blocks, roots, types, s₁, k₁, hr⟩ := resolveTagLeaves_ok h₁
+  dsimp only at h₂
+  split at h₂
+  · rename_i tag
+    unfold SessionOps.readSymbolic at h₂
+    obtain ⟨⟨c₂, result⟩, t₂, h₃, h₄⟩ := bind_ok h₂
+    obtain ⟨s₂, k₂⟩ := readSymbolicResult_sent h₃
+    obtain ⟨v, t₃, h₅, h₆⟩ := bind_ok h₄
+    obtain ⟨he, ht'⟩ := pure_ok h₆
+    cases he
+    rw [k₁.qualifierForm] at s₂
+    exact ⟨blocks, roots, types, tag, hr,
+      sentRequests_silent (sentRequests_append s₁ s₂) (by rw [← ht', (orFailTextW_ok h₅).2]), k₁.trans k₂⟩
+  · exact absurd h₂ failW_not_ok
+
 /-- Listing every tag sends the data-block list, one read of LID 1 for each listed block
     with a number and an area, in the listed order, then the type information, and
     nothing else. -/
-theorem allLeaves_ok {client next : Client} {leaves : List (String × UInt32 × Leaf)} {t t' : Trace}
-    (h : traceOps.allLeaves client t = .ok (next, leaves) t') :
+theorem allTags_ok {client next : Client} {tags : List Tag} {t t' : Trace}
+    (h : traceOps.allTags client t = .ok (next, tags) t') :
     ∃ blocks roots types,
       SentRequests t t'
         ([dataBlocksRequest] ++ (leafRootAreas blocks).map (typeInfoRequest client.qualifierForm) ++
           [typeInformationRequest]) ∧
-      SameKind client next ∧ leaves = rootLeaves types (roots ++ processAreaRoots) := by
-  unfold SessionOps.allLeaves at h
+      SameKind client next ∧ tags = programTags types (roots ++ processAreaRoots) := by
+  unfold SessionOps.allTags at h
   obtain ⟨⟨c₁, blocks⟩, t₁, h₁, h₂⟩ := bind_ok h
   obtain ⟨⟨c₂, roots⟩, t₂, h₃, h₄⟩ := bind_ok h₂
   obtain ⟨⟨c₃, types⟩, t₃, h₅, h₆⟩ := bind_ok h₄

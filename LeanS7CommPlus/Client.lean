@@ -1483,13 +1483,22 @@ def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
     controller (s7commplus `Ids.OBJECT_OMS_TYPE_INFO_CONTAINER`). -/
 def ObjectId.typeInfoContainer : UInt32 := 537
 
+/-- The attribute with a type's size in standard access, a UDInt (s7commplus
+    `typeinfo.TI_TCOM_SIZE`). -/
+def tcomSizeAttribute : UInt32 := 1502
+
 /-- A type object of the type-information container: its relation id (the type-info id a
-    data block's LID 1 holds) and its members, in the order of its vartype and varname
-    lists. -/
+    data block's LID 1 holds), its members, in the order of its vartype and varname lists,
+    and its size in standard access (0 when not given). -/
 structure TypeObject where
   relationId : UInt32
   vartypes : List VartypeElement
   varnames : List ByteArray
+  tcomSize : Nat := 0
+
+/-- The size an attribute value holds: its first four bytes, big-endian (`_tcom_size`). -/
+def tcomSizeOf (value : Value) : Nat :=
+  (value.rawBytes.toList.take 4).foldl (fun size byte => 256 * size + byte.toNat) 0
 
 /-- A name as text: UTF-8, as s7commplus decodes it (`errors="replace"`), each invalid
     byte shown as U+FFFD. -/
@@ -1509,6 +1518,8 @@ def collectTypeObjects (items : List Item) : List TypeObject := Id.run do
     | .objectStart relationId .., _ => stack := { relationId, vartypes := [], varnames := [] } :: stack
     | .vartypes list, top :: rest => stack := { top with vartypes := list.elements } :: rest
     | .varnames list, top :: rest => stack := { top with varnames := list.names } :: rest
+    | .attribute id value, top :: rest =>
+      if id == tcomSizeAttribute then stack := { top with tcomSize := tcomSizeOf value } :: rest
     | .objectEnd, top :: rest =>
       if !top.vartypes.isEmpty then done := done.push top
       stack := rest

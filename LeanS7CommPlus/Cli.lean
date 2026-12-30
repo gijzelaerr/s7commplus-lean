@@ -524,9 +524,9 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
         ops.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
     pure session
   | .symbols => do
-    let (session, all) ← ops.allLeaves session
-    for (_, area, leaf) in all do
-      ops.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
+    let (session, all) ← ops.allTags session
+    for tag in all do
+      ops.println s!"{tag.name} {accessSequence tag.area tag.lids} {tag.softdatatype}"
     pure session
   | .readTag tag => do
     let (session, value) ← ops.readTag session tag
