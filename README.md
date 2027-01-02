@@ -97,7 +97,7 @@ Besides the proofs, every change runs:
 The toolchain is pinned in `lean-toolchain` and must match
 [s7-lean](https://github.com/gijzelaerr/s7-lean)'s, which this package depends on.
 
-[`conformance/v1/`](conformance/v1/README.md) is a corpus of decoder cases (21,701 today) with
+[`conformance/v1/`](conformance/v1/README.md) is a corpus of decoder cases (21,964 today) with
 the Lean decoders' answers, for implementations in other languages: each one provides
 a decoder oracle with the line protocol of `DecodeMain.lean`, and
 `python integration/conformance.py check-oracle ORACLE` must report every case passing.

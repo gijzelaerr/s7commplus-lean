@@ -1884,6 +1884,9 @@ class _PlainSession:
     _MAX_REASSEMBLED_BYTES = SessionCore._MAX_REASSEMBLED_BYTES
     _MAX_REASSEMBLED_FRAGMENTS = SessionCore._MAX_REASSEMBLED_FRAGMENTS
 
+    def _keep_surplus(self, surplus: bytes) -> None:
+        """The bytes after the reply, which a parallel read keeps for the next one, are not compared."""
+
 
 def session_info(raw: bytes) -> str:
     """What s7commplus reports from a ServerSessionVersion: `session_oms_version` and `device_info`."""
@@ -2877,7 +2880,7 @@ def mutate(rng: random.Random, data: bytes) -> bytes:
 def station(data: bytes) -> tuple[str, int]:
     """The station name as parse_station_name reads it since gijzelaerr/s7commplus-python#350: as every
     other object name. Release 0.11.0 still reads it one byte per character."""
-    _class_id, attributes = _object_attributes(data, STATION_RID)
+    _class_id, _class_flags, attributes = _object_attributes(data, STATION_RID)
     found = attributes.get(STATION_NAME_ATTRIBUTE)
     if found is None:
         return "-", 0
@@ -3017,6 +3020,10 @@ def main() -> None:
         print("  DIFFERENT", line)
     if different:
         raise SystemExit(f"{len(different)} inputs decode differently")
+    # A comparison with a s7commplus function whose signature changed would only count as python-rejects.
+    dead = [kind for kind in PYTHON if not counts[(kind, "both-accept-equal")]]
+    if dead:
+        raise SystemExit(f"nothing that both decode alike was compared for {', '.join(dead)}")
     check_encoders(rng, 300)
     check_tag_values(rng, 200)
     check_structures(rng, 3000)
