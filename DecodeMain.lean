@@ -205,6 +205,41 @@ in the Python reference's representation:
   absent, VALUES the associated values' hex joined by `,`, and TEXTS per language
   `LCID=INFO/ALARM/A3/../A11` in hex joined by `,`. What follows the objects is ignored, as
   `_decode_objects` ignores it; CONSUMED is the offset after them.
+- `textlists`, `alarmtexts`: a language (UInt16) and an EXPLORE reply of its text library: the
+  text lists, each `NUMBER/LANGUAGE/VALUE=TEXT,...`, or the configured alarm texts, each
+  `ID/INFO/ALARM/A3/../A11`, sorted by value or id and joined by `;`, texts in hex
+  (`TextLibrary.textLists`, `TextLibrary.configuredAlarmTexts`, s7commplus `parse_text_lists`,
+  `parse_alarm_texts`).
+- `languages`, `listnames`: an EXPLORE reply of the text container or of the system diagnostics:
+  the LCIDs joined by `,`, or `NAME=NUMBER` joined by `,`, names in hex.
+- `alarmclasses`: an EXPLORE reply of the program: its alarm classes
+  `ID/NAME/PRIORITY/ACKNOWLEDGE/DISPLAYNAMES/SHORTNAMES` joined by `;`, the names `LCID=NAME`
+  joined by `,`, names in hex, `-` for an absent priority or flag.
+- `hmiinfo`: the HMI information of an alarm, as
+  `SYNTAX/VERSION/CLIENTID/PRIORITY/CLASS/PRODUCER/GROUP/FLAGS`, the last four `-` when absent.
+- `listtext`: a language, named lists, their texts, associated values and an alarm text (laid out
+  in `listTextText`), as the hex of the text with its values and list texts filled in.
+- `program`: an EXPLORE reply of the program structure: the blocks
+  `RID/NUMBER/NAME/TYPE/SUBTYPE/LANGUAGE/MODIFIED/FOLDER` joined by `;`, `|` and the tag tables
+  `NAME/MODIFIED/FOLDER` joined by `;`, strings in hex, the folders joined by `>`.
+- `cpuvars`: a byte and a reply to a read of CPU variables (`cpuVariablesText`): the cycle times
+  in nanoseconds (0), the communication limits (1) or the memories as `TOTAL:USED` (2), joined
+  by `/`, `-` for one not sent.
+- `snapvalue`: a byte and a reply of a data block's snapshot: its type info (0), its layout stamp
+  (1), the values of a part in hex (2) or their size (3).
+- `traces`, `measurements`: an EXPLORE reply of the trace jobs or of the saved measurements, each
+  as its fields joined by `/` (`traceText`, `measurementText`), joined by `;`; names and bytes in
+  hex, times in microseconds.
+- `watch`: an offset (UInt16) and a notification of a block watch:
+  `SEQUENCE/ENABLED/DATA/RLO/EXECUTIONS`, the last two of the watch point at the offset (`end`
+  when the data ends before it, RLO `-` for a point that was not reached).
+- `jobrequest`: not a decoder: the payload of one of the requests these reads, snapshots, traces
+  and watches send, by its number and fields (`jobRequest`), in hex.
+- `tagflags`: a small program, laid out as for `tags`: per tag `NAME/FLAGS`, the name in hex and
+  the flags retain, accessible, writable and visible as digits, joined by `;`.
+- `blocktype`: a class id, a relation id and class flags (UInt32 each), as `TYPE/FAILSAFE`, TYPE
+  `DB`, `FB`, `FC`, `OB`, `SFB`, `SFC` or `-`.
+  CONSUMED is 0 for all of these.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -323,6 +358,217 @@ def readProgram (cursor : Cursor) : Except DecodeError (List TypeObject × List 
   let (names, _) ← readMany readLongText count.toNat c
   pure (types, roots, names)
 
+def hexChars (text : List Char) : String := strHex (String.ofList text)
+
+/-- A raw text as s7commplus decodes it, as hex. -/
+def hexText (raw : ByteArray) : String := hexChars (AlarmText.utf8Text raw)
+
+def orDash {α : Type} [ToString α] (value : Option α) : String := (value.map toString).getD "-"
+
+def bitText (value : Option Bool) : String := (value.map fun b => if b then "1" else "0").getD "-"
+
+/-- Bytes behind their 16-bit length. -/
+def readLongBytes (c : Cursor) : Except DecodeError (ByteArray × Cursor) := do
+  let (size, c) ← c.readUInt16BE
+  c.readBytes size.toNat
+
+def refused {α : Type} (result : Except String α) : Except DecodeError α :=
+  result.mapError fun _ => .invalidField 0 "refused"
+
+/-- The items of an EXPLORE reply from an offset on. -/
+def replyItems (data : ByteArray) (offset : Nat := 0) : Except DecodeError (List Item) :=
+  refused (exploreItems (data.extract offset data.size) true true)
+
+def languageItems (data : ByteArray) : Except DecodeError (Nat × List Item) := do
+  let (language, c) ← ({ data } : Cursor).readUInt16BE
+  pure (language.toNat, ← replyItems data c.offset)
+
+def alarmTextsText (texts : AlarmTexts) : String :=
+  "/".intercalate ((texts.infoText :: texts.alarmText :: texts.additionalTexts).map hexText)
+
+def sortedByKey {α : Type} (entries : List (Nat × α)) : List (Nat × α) :=
+  entries.mergeSort fun a b => a.1 ≤ b.1
+
+def textListText (list : TextLibrary.TextList) : String :=
+  s!"{list.number}/{list.languageId}/" ++
+    ",".intercalate ((sortedByKey (dictOf list.texts)).map fun (value, text) => s!"{value}={hexText text}")
+
+def alarmClassText (c : AlarmClasses.AlarmClass) : String :=
+  let names (entries : List (Int × String)) := ",".intercalate (entries.map fun (lcid, name) => s!"{lcid}={strHex name}")
+  "/".intercalate [toString c.id, strHex c.name, orDash c.priority, bitText c.acknowledge, names c.displayNames,
+    names c.shortNames]
+
+def hmiInfoText (info : AlarmClasses.HmiInfo) : String :=
+  let details := match info.details with
+    | some d => s!"{d.alarmClass.toNat}/{d.producer.toNat}/{d.groupId.toNat}/{d.flags.toNat}"
+    | none => "-/-/-/-"
+  s!"{info.syntaxId.toNat}/{info.version.toNat}/{info.clientAlarmId.toNat}/{info.priority.toNat}/{details}"
+
+def programText (program : ProgramStructure.Program) : String :=
+  let folder (names : List String) := ">".intercalate (names.map strHex)
+  ";".intercalate (program.blocks.map fun b =>
+      s!"{b.relationId}/{b.number}/" ++ "/".intercalate ([b.name, b.blockType, b.subtype, b.language, b.modified].map strHex) ++
+        "/" ++ folder b.folder) ++ "|" ++
+    ";".intercalate (program.tagTables.map fun t => s!"{strHex t.name}/{strHex t.modified}/{folder t.folder}")
+
+/-- Replies to reads of CPU variables: 0 cycle time, 1 communication limits, 2 memory usage
+    (the reply of the CPU behind its length, then that of the card reader). -/
+def cpuVariablesText (data : ByteArray) : Except DecodeError String := do
+  let (what, c) ← ({ data } : Cursor).readUInt8
+  let rest := data.extract c.offset data.size
+  let area (a : Option CpuUsage.MemoryArea) := (a.map fun a => s!"{a.total}:{a.used}").getD "-"
+  match what with
+  | 0 =>
+    let t ← refused (CpuUsage.cycleTime rest)
+    pure ("/".intercalate ([t.current, t.shortest, t.longest, t.minimum, t.monitoring].map orDash))
+  | 1 =>
+    let l ← refused (CpuUsage.limits rest)
+    pure ("/".intercalate ([l.tagsPerRead, l.tagsPerWrite, l.subscriptions, l.subscriptionsFree, l.subscribedTags,
+      l.subscribedTagsFree, l.subscriptionMemory, l.subscriptionMemoryFree].map orDash))
+  | 2 =>
+    let (values, c) ← readLongBytes c
+    let m ← refused (CpuUsage.memoryUsage values (data.extract c.offset data.size))
+    pure ("/".intercalate ([m.load, m.work, m.code, m.data, m.retain].map area))
+  | _ => throw (.invalidField 0 "what")
+
+/-- A GetVarSubstreamed reply of a snapshot: 0 type info, 1 layout stamp, 2 values, 3 their size. -/
+def snapshotValueText (data : ByteArray) : Except DecodeError String := do
+  let (what, c) ← ({ data } : Cursor).readUInt8
+  let rest := data.extract c.offset data.size
+  match what with
+  | 0 => (refused (Snapshot.typeInfoOf rest)).map (toString ·.toNat)
+  | 1 => (refused (Snapshot.layoutStampOf rest)).map (toString ·.toNat)
+  | 2 => (refused (Snapshot.partOf rest)).map toHex
+  | 3 => (refused (Snapshot.partSizeOf rest)).map toString
+  | _ => throw (.invalidField 0 "what")
+
+/-- Microseconds, as far as s7commplus's times go. -/
+def microseconds (time : Option UInt64) : String := orDash (time.map (·.toNat / 1000))
+
+def traceText (t : Traces.Trace) : String :=
+  "/".intercalate [toString t.objectId.toNat, strHex t.name, bitText t.enabled, bitText t.permanent, microseconds t.created,
+    orDash t.bufferSize, toHex t.request, toHex t.trigger, toHex t.interpretation, toHex t.clientData, toHex t.result,
+    toHex t.samples, if Traces.completed t.result then "1" else "0"]
+
+def measurementText (t : Traces.Measurement) : String :=
+  "/".intercalate [toString t.objectId.toNat, strHex t.name, microseconds t.activated, microseconds t.saved,
+    orDash t.sequenceNumber, orDash t.bufferSize, toHex t.request, toHex t.trigger, toHex t.interpretation, toHex t.result,
+    toHex t.samples]
+
+/-- A notification of a block watch, and what its report holds at each offset asked for. -/
+def watchText (data : ByteArray) : Except DecodeError String := do
+  let (offset, c) ← ({ data } : Cursor).readUInt16BE
+  let body := data.extract c.offset data.size
+  let (notification, _) ← decodeNotification { data := body }
+  let result := Traces.watchResult notification
+  let rlo := match result.rlo offset.toNat with
+    | none => "end"
+    | some none => "-"
+    | some (some b) => bitText (some b)
+  pure ("/".intercalate [toString result.sequenceNumber.toNat, bitText result.enabled, toHex result.data, rlo,
+    (result.executions offset.toNat).elim "end" toString])
+
+/-- The payload of a request, by its number:
+    0 `variablesPayload` (qualifier form, object, variables), 1 `pathPayload` (object, path),
+    2 `pathWritePayload` (object, path, value), 3 the read of the communication limits (form),
+    4 a trace job (name, request, trigger, interpretation, buffer size, flags 1 client data
+    follows and 2 permanent), 5 a block watch job (session, name, request, trigger) and
+    6 its subscription (container, session, job, name). -/
+def jobRequest (data : ByteArray) : Except DecodeError ByteArray := do
+  let readForm (c : Cursor) : Except DecodeError (QualifierForm × Cursor) := do
+    let (form, c) ← c.readUInt8
+    if form > 1 then throw (.invalidField c.offset "form")
+    pure (if form = 0 then .fixed else .vlq, c)
+  let (what, c) ← ({ data } : Cursor).readUInt8
+  match what with
+  | 0 =>
+    let (form, c) ← readForm c
+    let (object, c) ← c.readUInt32BE
+    let (count, c) ← c.readUInt8
+    let (variables, c) ← readMany (·.readUInt32BE) count.toNat c
+    c.finish
+    pure (variablesPayload object variables form)
+  | 1 =>
+    let (object, c) ← c.readUInt32BE
+    let (count, c) ← c.readUInt8
+    let (path, c) ← readMany (·.readUInt32BE) count.toNat c
+    c.finish
+    pure (pathPayload object path)
+  | 2 =>
+    let (object, c) ← c.readUInt32BE
+    let (count, c) ← c.readUInt8
+    let (path, c) ← readMany (·.readUInt32BE) count.toNat c
+    pure (pathWritePayload object path (data.extract c.offset data.size))
+  | 3 =>
+    let (form, c) ← readForm c
+    c.finish
+    pure ((CpuUsage.limitsRequest form).encode none)
+  | 4 =>
+    let (name, c) ← readLongText c
+    let (request, c) ← readLongBytes c
+    let (trigger, c) ← readLongBytes c
+    let (interpretation, c) ← readLongBytes c
+    let (bufferSize, c) ← c.readUInt32BE
+    let (flags, c) ← c.readUInt8
+    if flags > 3 then throw (.invalidField c.offset "flags")
+    let (clientData, c) ← if flags &&& 1 = 0 then pure (none, c)
+      else (readLongBytes c).map fun (raw, c) => (some raw, c)
+    c.finish
+    refused (Traces.checkBytes [("request", request), ("trigger", trigger), ("interpretation", interpretation)])
+    pure (alarmRequestSet Traces.jobContainerId ++ Traces.traceObject
+      { name, request, trigger, interpretation, bufferSize, clientData, permanent := flags &&& 2 ≠ 0 })
+  | 5 =>
+    let (session, c) ← c.readUInt32BE
+    let (name, c) ← readLongText c
+    let (request, c) ← readLongBytes c
+    let (trigger, c) ← readLongBytes c
+    c.finish
+    refused (Traces.checkBytes [("request", request), ("trigger", trigger)])
+    pure (alarmRequestSet session ++ Traces.watchObject { name, request, trigger })
+  | 6 =>
+    let (container, c) ← c.readUInt32BE
+    let (session, c) ← c.readUInt32BE
+    let (job, c) ← c.readUInt32BE
+    let (name, c) ← readLongText c
+    c.finish
+    pure (alarmRequestSet container ++ Traces.watchSubscription name session job)
+  | _ => throw (.invalidField 0 "what")
+
+/-- The language, the named lists, the texts of each list (number, language, value, text), the
+    associated values (root id and bytes) and an alarm text, each group behind its count; the text
+    as `AlarmText.fill` shows it. -/
+def listTextText (data : ByteArray) : Except DecodeError String := do
+  let (language, c) ← ({ data } : Cursor).readUInt16BE
+  let (count, c) ← c.readUInt8
+  let (names, c) ← readMany (fun c => do
+    let (name, c) ← readLongText c
+    let (number, c) ← c.readUInt16BE
+    pure ((name, number.toNat), c)) count.toNat c
+  let (count, c) ← c.readUInt8
+  let (lists, c) ← readMany (fun c => do
+    let (number, c) ← c.readUInt16BE
+    let (language, c) ← c.readUInt16BE
+    let (value, c) ← c.readUInt16BE
+    let (text, c) ← readLongBytes c
+    pure (({ number := number.toNat, languageId := language.toNat, texts := [(value.toNat, text)] } : TextLibrary.TextList), c))
+    count.toNat c
+  let (count, c) ← c.readUInt8
+  let (values, c) ← readMany (fun c => do
+    let (root, c) ← c.readUInt32BE
+    let (value, c) ← readLongBytes c
+    pure ((root, value.toList), c)) count.toNat c
+  let text := AlarmText.utf8Text (data.extract c.offset data.size)
+  let all : TextLibrary.TextLists := { languages := [], lists, names := TextLibrary.prodiagLists ++ names }
+  pure (hexChars (AlarmText.fill values text (all.forAlarms.lookup language.toNat)))
+
+/-- What the block editor says of each tag of a small program: retain, accessible, writable, visible. -/
+def tagFlagsText (cursor : Cursor) : Except DecodeError String := do
+  let (types, roots, _) ← readProgram cursor
+  let large := types.any (·.vartypes.any (·.offsets.extent.count > 1000))
+  if large || countTags types roots > 1000 then throw (.invalidField 0 "too many tags to list")
+  pure (";".intercalate ((programTags types roots).map fun tag =>
+    strHex tag.name ++ "/" ++ String.join ([tag.retain, tag.accessible, tag.writable, tag.visible].map (bitText ∘ some))))
+
 /-- Per asked name what `SymbolTree` gives for it as a path: the tags inside it (`tagsInside`),
     one level below (`symbolChildren`), how many tags (`symbolCount`) and which (`symbolLeaves`). -/
 def tagPathsText (cursor : Cursor) : Except DecodeError String := do
@@ -365,6 +611,8 @@ def findBlockText (cursor : Cursor) : Except DecodeError String := do
     | 0, .name name => findDataBlock name ((objects.filter ProgramObject.isDataBlock).map fun (o : ProgramObject) => (o.relationId, o.name, 0))
     | 1, block => findObject .fb block objects
     | 2, block => findObject .fc block objects
+    | 4, block => findObject .sfb block objects
+    | 5, block => findObject .sfc block objects
     | _, block => findObject .ob block objects
   match found with
   | .ok relationId => pure (toString relationId)
@@ -902,6 +1150,7 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       let text ← readUtf8 (data.extract 9 data.size)
       let document := if text.isEmpty then none else (Xml.document text).toOption
       let p : BlockProperties := {
+        relationId := 0x8A120001, classFlags := 0,
         classId := if flags &&& 1 != 0 then 2574 else 2578, name := none,
         number := if flags &&& 4 != 0 then some (word 5).toNat else none,
         language := none, loadMemory := none, workMemory := none, codeModified := none,
@@ -1176,6 +1425,39 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
         | .error _ => throw (.invalidField 2 "frame")
     | "reassemble" => (dropSystemEvents data >>= reassemble).map fun (version, payload) =>
       (s!"{version.toByte.toNat}:{toHex payload}", 0)
+    | "textlists" => do
+      let (language, items) ← languageItems data
+      pure (";".intercalate ((← refused (TextLibrary.textLists language items)).map textListText), 0)
+    | "alarmtexts" => do
+      let (language, items) ← languageItems data
+      let alarms ← refused (TextLibrary.configuredAlarmTexts language items)
+      pure (";".intercalate ((sortedByKey (dictOf alarms)).map fun (id, texts) => s!"{id}/{alarmTextsText texts}"), 0)
+    | "languages" => do
+      pure (",".intercalate ((← refused (TextLibrary.languages (← replyItems data))).map toString), 0)
+    | "listnames" => do
+      let names := dictOf (← refused (TextLibrary.listNames (← replyItems data)))
+      pure (",".intercalate (names.map fun (name, number) => s!"{strHex name}={number}"), 0)
+    | "alarmclasses" => do
+      pure (";".intercalate ((← refused (AlarmClasses.alarmClasses (← replyItems data))).map alarmClassText), 0)
+    | "hmiinfo" => match AlarmClasses.hmiInfo data.toList with
+      | some info => .ok (hmiInfoText info, 0)
+      | none => .error (.invalidField 0 "HMI information")
+    | "listtext" => do pure (← listTextText data, 0)
+    | "program" => do pure (programText (← refused (ProgramStructure.programStructure (← replyItems data))), 0)
+    | "cpuvars" => do pure (← cpuVariablesText data, 0)
+    | "snapvalue" => do pure (← snapshotValueText data, 0)
+    | "traces" => do pure (";".intercalate ((← refused (Traces.traces (← replyItems data))).map traceText), 0)
+    | "measurements" => do
+      pure (";".intercalate ((← refused (Traces.measurements (← replyItems data))).map measurementText), 0)
+    | "watch" => do pure (← watchText data, 0)
+    | "jobrequest" => do pure (toHex (← jobRequest data), 0)
+    | "tagflags" => do pure (← tagFlagsText cursor, 0)
+    | "blocktype" => do
+      let (classId, c) ← cursor.readUInt32BE
+      let (relationId, c) ← c.readUInt32BE
+      let (classFlags, c) ← c.readUInt32BE
+      c.finish
+      pure (s!"{(blockTypeOf classId relationId).getD "-"}/{bitText (some (failsafeOf classFlags))}", 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"

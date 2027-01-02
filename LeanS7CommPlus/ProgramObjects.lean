@@ -34,6 +34,7 @@ structure ProgramObject where
   knowhowProtected : Bool
   unlinked : Bool
   number : Option Nat
+  classFlags : UInt32 := 0
   deriving BEq, Repr
 
 namespace ProgramAttribute
@@ -98,9 +99,9 @@ def ProgramWalk.onTop (w : ProgramWalk) (f : ProgramObject → ProgramObject) : 
   | [] => w
 
 def ProgramWalk.step (w : ProgramWalk) : Item → ProgramWalk
-  | .objectStart relationId classId .. =>
+  | .objectStart relationId classId classFlags .. =>
     { w with open_ := { relationId, classId, name := "", language := none, knowhowProtected := false,
-                        unlinked := false, number := none } :: w.open_ }
+                        unlinked := false, number := none, classFlags } :: w.open_ }
   | .objectEnd =>
     match w.open_ with
     | o :: rest => { w with open_ := rest, closed := o :: w.closed }

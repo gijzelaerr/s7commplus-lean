@@ -139,7 +139,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus==0.11.0" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@052deb7e81319e39162226eed99d763063e4dacb" cryptography
 python integration.py
 ```
 

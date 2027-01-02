@@ -144,6 +144,8 @@ from s7commplus.typeinfo import Softdatatype, parse_varname_list, parse_vartype_
 from s7commplus.values import _FORMATS
 from s7commplus.values import _DTL_MEMBERS, assemble, decode as decode_value, encode as encode_value, split
 
+from program_kinds import PROGRAM_KINDS, Reader as _Reader, program_seeds, random_program_kind
+
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = ROOT / ".lake" / "build" / "bin" / ("s7commplus-lean-decode.exe" if os.name == "nt" else "s7commplus-lean-decode")
 
@@ -207,6 +209,8 @@ PYTHON = {
     "wantedblocks": lambda data, offset: (wanted_blocks(data), 0),
     "typewalk": lambda data, offset: (type_walk(data), 0),
     "typeobject": lambda data, offset: (type_object(data), 0),
+    "tagflags": lambda data, offset: (tag_flags(data), 0),
+    **PROGRAM_KINDS,
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -320,28 +324,42 @@ def find_block(data: bytes) -> str:
         ProgramObject(rid=reader.number(4), class_id=reader.number(4), name=reader.text(), block_number=reader.number(4) or None)
         for _ in range(reader.number(1))
     ]
-    block_type = ("DB", "FB", "FC", "OB")[min(reader.number(1), 3)]
+    number = reader.number(1)
+    block_type = ("DB", "FB", "FC", "OB", "SFB", "SFC")[number if number < 6 else 3]
     block: str | int = reader.text() if reader.number(1) == 0 else reader.number(4)
     reader.finish()
     _check_block(block, block_type)
     return str(_block_rid(block, block_type, objects))
 
 
-def random_find_block(rng: random.Random) -> bytes:
-    """Program objects of every class, and a block that mostly is among them."""
+def random_find_block(rng: random.Random, system: bool = True) -> bytes:
+    """Program objects of every class, and a block that mostly is among them. Without `system`,
+    what the corpus had before the system blocks."""
+    areas = [0x8A0E0000, 0x8A0E0000, 0x8A120000, 0x8A200000] + ([0x8A210000] if system else [])
+    classes = [2574, 4600, 2578, 2578, 2579, 2579, 2640, 2647, 4637, 4639, 9] if system else [2574, 4600, 2578, 2578, 2579, 2640, 2647, 9]
     long_text = lambda text: len(text.encode()).to_bytes(2, "big") + text.encode()  # noqa: E731
     objects = [
-        (rng.choice([0x8A0E0000, 0x8A0E0000, 0x8A120000, 0x8A200000]) + n, rng.choice([2574, 4600, 2578, 2578, 2579, 2640, 2647, 9]),
-         rng.choice([f"B{n}", "Motor", "ö"]), rng.choice([n, n, 7, 0]))
+        (rng.choice(areas) + n, rng.choice(classes), rng.choice([f"B{n}", "Motor", "ö"]), rng.choice([n, n, 7, 0]))
         for n in rng.sample(range(1, 40), rng.randint(0, 8))
     ]
     spec = bytes([len(objects)])
     for rid, class_id, name, number in objects:
         spec += rid.to_bytes(4, "big") + class_id.to_bytes(4, "big") + long_text(name) + number.to_bytes(4, "big")
     chosen = rng.choice(objects) if objects and rng.random() < 0.9 else (0, 2578, "Pump", rng.choice([0, 7, 65535, 65536]))
-    kinds = {2574: 0, 4600: 0, 2578: 1, 2579: 2, 2640: 3, 2647: 3}
-    spec += bytes([kinds.get(chosen[1], 1) if rng.random() < 0.9 else rng.randrange(4)])
+    kinds = {2574: 0, 4600: 0, 2578: 1, 2579: 2, 2640: 3, 2647: 3, 4637: 3, 4639: 3}
+    spec += bytes([kinds.get(chosen[1], 1) if rng.random() < 0.9 else rng.randrange(7 if system else 4)])
     return spec + (b"\0" + long_text(chosen[2]) if rng.random() < 0.5 else b"\1" + chosen[3].to_bytes(4, "big"))
+
+
+def tag_flags(data: bytes) -> str:
+    """Retain, accessible, writable and visible of every tag of a small program."""
+    types, roots, _ = _program(data)
+    _refuse_large(typeinfo.SymbolTree(roots, types), types, 1000)
+    typeinfo.build_tree(roots, types)
+    return ";".join(
+        f"{tag.name.encode().hex()}/" + "".join(str(int(bool(flag))) for flag in (tag.retain, tag.accessible, tag.writable, tag.visible))
+        for tag in typeinfo.build_flat_list(roots)
+    )
 
 
 def program_tags(data: bytes) -> str:
@@ -430,30 +448,6 @@ def type_object(data: bytes) -> str:
         f"{','.join(map(str, typeinfo.member_type_ids(found)))};{len(found.vartype_list)};{len(found.varname_list)};"
         f"{'none' if modified is None else modified.hex()}"
     )
-
-
-class _Reader:
-    """Numbers and texts of a spec, one after another."""
-
-    def __init__(self, data: bytes) -> None:
-        self.data, self.offset = data, 0
-
-    def number(self, size: int) -> int:
-        self.offset += size
-        if self.offset > len(self.data):
-            raise ValueError("truncated")
-        return int.from_bytes(self.data[self.offset - size : self.offset], "big")
-
-    def text(self) -> str:
-        size = self.number(2)
-        self.offset += size
-        if self.offset > len(self.data):
-            raise ValueError("truncated")
-        return self.data[self.offset - size : self.offset].decode()
-
-    def finish(self) -> None:
-        if self.offset != len(self.data):
-            raise ValueError("bytes left over")
 
 
 def random_wanted_blocks(rng: random.Random) -> bytes:
@@ -2790,7 +2784,10 @@ def seeds() -> list[tuple[str, bytes]]:
     out.append(("station", explored_object(STATION_RID, 2166, [(STATION_NAME_ATTRIBUTE, b"\x00\x15\x05PLC_1")])))
     out += [("tags", random_tag_program(random.Random(k))) for k in range(12)]
     out += [("tagpaths", random_tag_program(random.Random(k))) for k in range(100, 112)]
-    out += [("findblock", random_find_block(random.Random(k))) for k in range(16)]
+    out += [("findblock", random_find_block(random.Random(k), system=False)) for k in range(16)]
+    out += [("findblock", random_find_block(random.Random(k))) for k in range(16, 28)]
+    out += [("tagflags", random_tag_program(random.Random(k))) for k in range(200, 212)]
+    out += program_seeds()
     out += [("wantedblocks", random_wanted_blocks(random.Random(k))) for k in range(12)]
     for k in range(12):
         out += random_type_walk(random.Random(k))
@@ -2972,6 +2969,8 @@ def main() -> None:
     inputs += [case for _ in range(60) for case in random_plcsim(rng)]
     inputs += [("tags", random_tag_program(rng)) for _ in range(1500)]
     inputs += [("tagpaths", random_tag_program(rng)) for _ in range(1500)]
+    inputs += [("tagflags", random_tag_program(rng)) for _ in range(1000)]
+    inputs += [random_program_kind(rng) for _ in range(8000)]
     inputs += [("findblock", random_find_block(rng)) for _ in range(1500)]
     inputs += [("wantedblocks", random_wanted_blocks(rng)) for _ in range(1500)]
     for _ in range(1500):

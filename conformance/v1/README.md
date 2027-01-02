@@ -72,6 +72,19 @@ the decoder read. This is the protocol of the Lean oracle,
 | `findblock` | program objects and a block's type and name or number (laid out in `DecodeMain.lean`) | its relation id, or `err`, as s7commplus `block_properties()` looks it up; CONSUMED is always 0 |
 | `tagpaths` | type objects, roots and names, laid out as for `tags` in `DecodeMain.lean` | per name the tags inside it, one level below it, how many tags it has and which, and what `read_values()` reads for it, as s7commplus's `SymbolTree` gives them; CONSUMED is always 0 |
 | `resolve` | a comment limit (UInt32), a depth limit (UInt8), records (a count, then each a kind 0 data block, 1 other block or 2 process area, with a name or area index and two UInt16-length UTF-8 documents) and queries (a count, then each a name and a language) | `ENTRIES\|LANGUAGES\|ANSWERS`: the comments `NAME=LANG:TEXT,...` joined by `;`, the languages joined by `,`, and per query the `find()` text or `-`, `/`, and the texts by language, strings in hex, as s7commplus `CommentCollector.resolve()` gives them; `err` when it raises; CONSUMED is always 0 |
+| `textlists`, `alarmtexts` | a language (UInt16) and an EXPLORE reply of its text library | the text lists `NUMBER/LANGUAGE/VALUE=TEXT,...` or the configured alarm texts `ID/INFO/ALARM/A3/../A11` joined by `;`, texts in hex |
+| `languages`, `listnames` | an EXPLORE reply of the text container, or of the system diagnostics | the LCIDs, or `NAME=NUMBER` with names in hex, joined by `,` |
+| `alarmclasses` | an EXPLORE reply of the program | the alarm classes `ID/NAME/PRIORITY/ACKNOWLEDGE/DISPLAYNAMES/SHORTNAMES` joined by `;`, as DecodeMain.lean describes |
+| `hmiinfo` | the HMI information of an alarm | `SYNTAX/VERSION/CLIENTID/PRIORITY/CLASS/PRODUCER/GROUP/FLAGS`, the last four `-` when absent |
+| `listtext` | a language, text lists, associated values and an alarm text (laid out in `DecodeMain.lean`) | the hex of the text with its values and list texts filled in |
+| `program` | an EXPLORE reply of the program structure | the blocks and tag tables with their folders, as DecodeMain.lean describes |
+| `cpuvars` | a byte (0 cycle time, 1 communication limits, 2 memory usage) and the reply | the values joined by `/`, `-` for one not sent; cycle times in nanoseconds, memories as `TOTAL:USED` |
+| `snapvalue` | a byte (0 type info, 1 layout stamp, 2 values, 3 their size) and a reply of a data block's snapshot | the value, decimal, or the values in hex |
+| `traces`, `measurements` | an EXPLORE reply of the trace jobs or of the saved measurements | each as its fields joined by `/`, joined by `;`, as DecodeMain.lean describes |
+| `watch` | an offset (UInt16) and a notification of a block watch | `SEQUENCE/ENABLED/DATA/RLO/EXECUTIONS`, the last two of the watch point at the offset |
+| `jobrequest` | the number and fields of a request (laid out in `DecodeMain.lean`) | the request payload in hex |
+| `tagflags` | a small program, laid out as for `tags` in `DecodeMain.lean` | per tag `NAME/FLAGS`, the name in hex and the flags retain, accessible, writable and visible as digits, joined by `;` |
+| `blocktype` | a class id, a relation id and class flags (UInt32 each) | `TYPE/FAILSAFE`, TYPE `-` for no block |
 | `reassemble` | a whole S7CommPlus response: fragments `72 VV LLLL DATA` and the trailer `72 VV 0000` | the version byte, decimal, `:` and the hex of the joined fragment data; CONSUMED is 0 |
 
 Run an oracle against the corpus with:
@@ -123,3 +136,7 @@ or about any controller.
   `mode-003-mutated-00` and `mode-003-mutated-10` changed from `new` to `none`: their inputs
   (`60S7 212-1AE50-0XB0`, `6EQ7 212-1AE50-0XB0`) are not G2 order numbers. Every other case
   and every case `id` is unchanged. Released as a minor version on the same grounds as 1.1.0.
+- **1.6.0 — address arrays.** An S7-1500 sends the project languages as an array with flags
+  `0x20`, which the Lean tree decoder refused; it now reads it as it does flags `0x10`. No
+  earlier case changed. CONSUMED is 0 for the kinds this version adds. `findblock` also takes the
+  types 4 (SFB) and 5 (SFC), and finds a system block by FB or FC when no other block matches.

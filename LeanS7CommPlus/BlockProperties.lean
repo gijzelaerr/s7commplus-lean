@@ -74,14 +74,19 @@ def blockPropertyAttributes : List UInt32 :=
 /-- The block type of each ClassId seen for a block object (s7commplus `_BLOCK_TYPES`):
     `Ids.DB_CLASS_RID` 2574 and `TECHNOLOGY_OBJECT_CLASS_RID` 4600 (a technology object's DB,
     such as the SpeedAxis in DB 333 of a CPU 1512SP F-1 PN FW V4.1.6), `FB_CLASS_RID` 2578,
-    `FC_CLASS_RID` 2579, and the OBs `PROGRAM_CYCLE_OB_CLASS_RID` 2647 (seen) and
-    `CYCLIC_OB_CLASS_RID` 2640 (unverified). -/
-def blockTypeOf (classId : UInt32) : Option String :=
+    `FC_CLASS_RID` 2579, and the OBs `PROGRAM_CYCLE_OB_CLASS_RID` 2647 (seen),
+    `CYCLIC_OB_CLASS_RID` 2640 (unverified), `MC_SERVO_OB_CLASS_RID` 4637 and
+    `MC_INTERPOLATOR_OB_CLASS_RID` 4639 (seen on that CPU 1512SP F-1 PN). A system block has the class
+    of an FB or FC and a relation id in an area of its own: 0x8A20 for an SFB, 0x8A21 for an SFC. -/
+def blockTypeOf (classId relationId : UInt32) : Option String :=
   if classId = 2574 ∨ classId = 4600 then some "DB"
-  else if classId = 2578 then some "FB"
-  else if classId = 2579 then some "FC"
-  else if classId = 2640 ∨ classId = 2647 then some "OB"
+  else if classId = 2578 then some (if relationId >>> 16 = 0x8A20 then "SFB" else "FB")
+  else if classId = 2579 then some (if relationId >>> 16 = 0x8A21 then "SFC" else "FC")
+  else if classId = 2640 ∨ classId = 2647 ∨ classId = 4637 ∨ classId = 4639 then some "OB"
   else none
+
+/-- Whether an object's ClassFlags mark a failsafe block (`failsafe_from_class_flags`). -/
+def failsafeOf (classFlags : UInt32) : Bool := classFlags &&& 0x40000000 != 0
 
 inductive DataBlockKind where
   | global
@@ -142,6 +147,12 @@ def objectAttributes (relationId : UInt32) : List Item → Option (UInt32 × Lis
     if id = relationId then some (classId, directAttributes 0 rest) else objectAttributes relationId rest
   | _ :: rest => objectAttributes relationId rest
 
+/-- The ClassFlags of the first object with this relation id; 0 when there is none. -/
+def objectClassFlags (relationId : UInt32) : List Item → UInt32
+  | [] => 0
+  | .objectStart id _ classFlags _ _ :: rest => if id = relationId then classFlags else objectClassFlags relationId rest
+  | _ :: rest => objectClassFlags relationId rest
+
 /-- The first attribute with this id. -/
 def attributeValue (attributes : List (UInt32 × Value)) (id : UInt32) : Option Value :=
   (attributes.find? (·.1 == id)).map (·.2)
@@ -184,7 +195,9 @@ def textsOf : Option Value → List (UInt32 × ByteArray)
   | _ => []
 
 structure BlockProperties where
+  relationId : UInt32
   classId : UInt32
+  classFlags : UInt32
   name : Option ByteArray
   number : Option Nat
   language : Option Nat
@@ -199,7 +212,10 @@ structure BlockProperties where
   typeInfoRid : Option UInt32
   hasIdentEs : Bool
 
-def BlockProperties.blockType (p : BlockProperties) : Option String := blockTypeOf p.classId
+def BlockProperties.blockType (p : BlockProperties) : Option String := blockTypeOf p.classId p.relationId
+
+/-- Whether the block belongs to the safety program (`is_failsafe`). -/
+def BlockProperties.isFailsafe (p : BlockProperties) : Bool := failsafeOf p.classFlags
 
 /-- A data block's kind when it can be decided here: none for other blocks, and for a data
     block whose IdentES document decides. -/
@@ -207,9 +223,11 @@ def BlockProperties.dataBlockKind (p : BlockProperties) : Option DataBlockKind :
   if p.blockType = some "DB" ∧ !p.hasIdentEs then some (kindOfTypeInfo p.typeInfoRid p.number)
   else none
 
-def blockPropertiesOf (classId : UInt32) (attributes : List (UInt32 × Value)) : BlockProperties :=
+def blockPropertiesOf (relationId classId classFlags : UInt32) (attributes : List (UInt32 × Value)) : BlockProperties :=
   let get := attributeValue attributes
-  { classId
+  { relationId
+    classId
+    classFlags
     name := wstringOf (get BlockAttribute.name)
     number := unsignedOf (get BlockAttribute.number)
     language := unsignedOf (get BlockAttribute.language)
@@ -227,7 +245,7 @@ def blockPropertiesOf (classId : UInt32) (attributes : List (UInt32 × Value)) :
 /-- The properties of the block `relationId` in the decoded EXPLORE reply. -/
 def blockProperties (relationId : UInt32) (items : List Item) : Except String BlockProperties :=
   match objectAttributes relationId items with
-  | some (classId, attributes) => .ok (blockPropertiesOf classId attributes)
+  | some (classId, attributes) => .ok (blockPropertiesOf relationId classId (objectClassFlags relationId items) attributes)
   | none => .error s!"EXPLORE reply holds no object {relationId.toNat}"
 
 /-! ## Theorems -/
@@ -271,6 +289,12 @@ theorem objectAttributes_block (relationId classId classFlags attributeId attrib
           attributeItems attributes ++ .objectEnd :: rest) =
       some (classId, attributes) := by
   simp [objectAttributes, directAttributes_own]
+
+/-- Its ClassFlags are those of its own head, so a failsafe mark of an object inside it does not count. -/
+theorem objectClassFlags_block (relationId classId classFlags attributeId attributeFlags : UInt32) (rest : List Item) :
+    objectClassFlags relationId (.objectStart relationId classId classFlags attributeId attributeFlags :: rest) =
+      classFlags := by
+  simp [objectClassFlags]
 
 /-- Objects with another relation id before the block are passed over. -/
 theorem objectAttributes_other (relationId id classId classFlags attributeId attributeFlags : UInt32)

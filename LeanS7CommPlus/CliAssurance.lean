@@ -8,14 +8,15 @@ operations (`Cli.CliOps`). Two facts bound what a command can do to the controll
 
 * `CliAssurance.runCommand_withoutControl` — a command that does not change the
   controller (`Command.changesController` is false) runs exactly the same, in any monad
-  and on any session, when the session's two controller-changing operations, the
-  SetMultiVariables exchange (`SessionOps.writeExchange`) and SetVariable of another
-  object (`SessionOps.setVariable`, which sets the clock and the operating state), are
-  replaced by failures that send nothing (`CliOps.withoutControl`). Such a command never
+  and on any session, when the session's controller-changing operations are replaced by
+  failures that send nothing (`CliOps.withoutControl`): the SetMultiVariables exchange
+  (`SessionOps.writeExchange`), SetVariable of another object (`SessionOps.setVariable`,
+  which sets the clock and the operating state), every single request that is not a read
+  (`Request.reads`, which loading a snapshot and trace jobs need) and the block watches. Such a command never
   uses them: reading, browsing, identification, subscriptions, alarms and reconnecting
   write nothing to the controller.
-* `CliAssurance.parseCommand_allowControl` — the two commands that change the clock or
-  the operating state (`Command.needsAllowControl`) are parsed only from arguments that
+* `CliAssurance.parseCommand_allowControl` — the commands that change the clock or the
+  operating state, load a data block or work on jobs (`Command.needsAllowControl`) are parsed only from arguments that
   end with `--allow-control`.
 
 What each operation sends on the wire is proved where it is written (`OperationsIO`,
@@ -27,7 +28,12 @@ namespace Cli
 
 /-- Whether a command writes to the controller or changes its clock or operating state. -/
 def Command.changesController : Command → Bool
-  | .write .. | .writeMulti .. | .writeLidsMulti .. | .writeTags .. | .copyValue .. | .setClock .. | .setOperatingState .. => true
+  | .write .. | .writeMulti .. | .writeLidsMulti .. | .writeTags .. | .copyValue .. | .setClock .. | .setOperatingState .. | .job .. => true
+  | _ => false
+
+/-- The requests that only read variables. -/
+def _root_.LeanS7CommPlus.Request.reads : Request → Bool
+  | .read .. | .readVariables .. | .readPath .. => true
   | _ => false
 
 section
@@ -38,11 +44,16 @@ variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
 def _root_.LeanS7CommPlus.SessionOps.withoutControl (ops : SessionOps σ m) : SessionOps σ m :=
   { ops with
     writeExchange := fun _ _ => failW "this command does not write to the controller"
-    setVariable := fun _ _ _ _ => failW "this command does not change the controller" }
+    setVariable := fun _ _ _ _ => failW "this command does not change the controller"
+    request := fun session request =>
+      if request.reads then ops.request session request else failW "this command does not change the controller" }
 
 /-- `SessionOps.withoutControl` for the commands' operations. -/
 def CliOps.withoutControl (ops : CliOps σ m) : CliOps σ m :=
-  { ops with toSessionOps := ops.toSessionOps.withoutControl }
+  { ops with
+    toSessionOps := ops.toSessionOps.withoutControl
+    createWatch := fun _ _ => failW "this command does not watch a block"
+    deleteWatch := fun _ _ => failW "this command does not watch a block" }
 
 end
 
@@ -64,6 +75,44 @@ theorem leafRoots_withoutControl (ops : SessionOps σ m) :
     obtain ⟨area, name, number⟩ := block
     simp only [SessionOps.leafRoots, ih]
     rfl
+
+theorem exploreLanguages_withoutControl (ops : SessionOps σ m) {α : Type} (object : Nat → UInt32) (optional : Nat → Bool)
+    (read : Nat → List Item → Except String (List α)) :
+    ops.withoutControl.exploreLanguages object optional read = ops.exploreLanguages object optional read := by
+  funext session languages
+  induction languages generalizing session with
+  | nil => rfl
+  | cons language rest ih =>
+    simp only [SessionOps.exploreLanguages, ih]
+    rfl
+
+theorem languagesOr_withoutControl (ops : SessionOps σ m) :
+    ops.withoutControl.languagesOr = ops.languagesOr := by
+  funext session languages
+  cases languages <;> rfl
+
+theorem readTextLists_withoutControl (ops : SessionOps σ m) (session : σ) (languages : Option (List Nat)) :
+    ops.withoutControl.readTextLists session languages = ops.readTextLists session languages := by
+  simp only [SessionOps.readTextLists, exploreLanguages_withoutControl, languagesOr_withoutControl]
+  rfl
+
+theorem runProgram_withoutControl (ops : CliOps σ m) (session : σ) (command : ProgramCommand) :
+    runProgramW ops.withoutControl session command = runProgramW ops session command := by
+  cases command with
+  | alarmMessages =>
+    simp only [runProgramW, CliOps.withoutControl, readTextLists_withoutControl]
+    rfl
+  | tagDetails blocks =>
+    cases blocks <;>
+      (simp only [runProgramW, SessionOps.allTags, SessionOps.tagsOf, CliOps.withoutControl, leafRoots_withoutControl]; rfl)
+  | textLists languages =>
+    simp only [runProgramW, CliOps.withoutControl, readTextLists_withoutControl]
+    rfl
+  | alarmTexts languages =>
+    simp only [runProgramW, SessionOps.readAlarmTexts, CliOps.withoutControl, exploreLanguages_withoutControl,
+      languagesOr_withoutControl]
+    rfl
+  | _ => rfl
 
 theorem receiveNotifications_withoutControl (ops : CliOps σ m) (id : Option UInt32) (flush : Bool) :
     ∀ count, receiveNotificationsW ops.withoutControl id flush count = receiveNotificationsW ops id flush count
@@ -115,9 +164,10 @@ theorem runCommand_withoutControl {σ : Type} {m : Type → Type} [Monad m] [Mon
   | subscribeAlarms count =>
     simp only [runCommandW, receiveAlarms_withoutControl]
     rfl
+  | program command => exact runProgram_withoutControl ops session command
   | _ => first | rfl | simp [Command.changesController] at h
 
-/-- The clock and operating-state commands are parsed only from arguments ending with
+/-- The clock, operating-state, loading and job commands are parsed only from arguments ending with
     `--allow-control`. -/
 theorem parseCommand_allowControl {args : List String} {command : Command}
     (hp : parseCommand args = some command) (hc : command.needsAllowControl = true) :

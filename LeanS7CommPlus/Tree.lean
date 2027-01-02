@@ -12,12 +12,13 @@ An attribute or struct member holds a scalar PValue, a fixed-size array or a str
   and the elements. The decoder also accepts flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4
   sends a STRING or WSTRING value as a USINT or UINT array with the `0x80` bit set
   (2026-12-06), and s7commplus `ArrayKind.from_flags` ignores that bit, as it does for
-  scalars (`decodePValue`). The encoder writes `0x10`. Only element types with a fixed size are accepted: BOOL, USINT,
+  scalars (`decodePValue`). It also accepts `0x20`, an address array, as S7-1500s send the
+  project languages (`fixtures/s7-1200-1500-cpu-and-program.json`). The encoder writes `0x10`. Only element types with a fixed size are accepted: BOOL, USINT,
   BYTE, SINT (1 byte), UINT, WORD, INT (2), REAL, RID (4), LREAL, TIMESTAMP (8). The
   CreateObject reply of a CPU 1214C carries its session challenge as a USINT array.
   Arrays of VLQ element types are not accepted yet: the Python reference reads them
   inconsistently (gijzelaerr/s7commplus-python#147).
-- An **array of BLOBs** is flags `0x10` (or `0x90`), datatype BLOB, a VLQ count and that
+- An **array of BLOBs** is flags `0x10` (or `0x20` or `0x90`), datatype BLOB, a VLQ count and that
   many BLOB bodies (`decodeBlobBody`, so plain and type-safe ones); an alarm's associated
   values are one. s7commplus `decode_pvalue_to_bytes` returns their data joined.
 - A **sparse array** is flags `0x40`, datatype BLOB or WSTRING, entries of a nonzero VLQ
@@ -191,10 +192,10 @@ def decodeSparse (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
     throw (.invalidField (cursor.offset - 1) s!"unsupported sparse array datatype {datatype}")
 
 /-- Decode a scalar value (flags `0x00` or `0x80`), a fixed-size array or an array of
-    BLOBs (flags `0x10` or `0x90`), or a sparse array of BLOBs or WSTRINGs (flags `0x40`). -/
+    BLOBs (flags `0x10`, `0x20` or `0x90`), or a sparse array of BLOBs or WSTRINGs (flags `0x40`). -/
 def decodeValue (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (flags, afterFlags) ← cursor.readUInt8
-  if flags = 0x10 ∨ flags = 0x90 then
+  if flags = 0x10 ∨ flags = 0x20 ∨ flags = 0x90 then
     let (datatype, _) ← afterFlags.readUInt8
     if datatype = DataType.blob then decodeBlobArray cursor else decodeArray cursor
   else if flags = 0x40 then decodeSparse cursor
@@ -441,7 +442,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     unfold decodeValue
     simp only [Value.encode]
     rw [PValue.encode_shape, Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ ((0x00 : UInt8) = 0x10 ∨ (0x00 : UInt8) = 0x90) by decide,
+    simp only [bind, Except.bind, show ¬ ((0x00 : UInt8) = 0x10 ∨ (0x00 : UInt8) = 0x20 ∨ (0x00 : UInt8) = 0x90) by decide,
       show ¬ ((0x00 : UInt8) = 0x40) by decide, ite_false]
     rw [← PValue.encode_shape, h]
     rfl
@@ -541,7 +542,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     rw [hshape]
     unfold decodeValue decodeSparse
     rw [Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ ((0x40 : UInt8) = 0x10 ∨ (0x40 : UInt8) = 0x90) by decide,
+    simp only [bind, Except.bind, show ¬ ((0x40 : UInt8) = 0x10 ∨ (0x40 : UInt8) = 0x20 ∨ (0x40 : UInt8) = 0x90) by decide,
       ite_false, ite_true]
     rw [r1]
     simp only [htype, ite_true, Cursor.remaining, ByteArray.size_append, bytes_size,
@@ -995,7 +996,7 @@ theorem decodeTree_encode (items : List Item) (hcloses : Closes [] items)
 /-! ## Canonical form
 
 The tree decoders add little freedom of their own: tags, struct headers and big-endian
-ids are checked or read exactly, and an array's flags byte is `0x10` or `0x90`. What they accept beyond the encoder's
+ids are checked or read exactly, and an array's flags byte is `0x10`, `0x20` or `0x90`. What they accept beyond the encoder's
 output comes only from the VLQ fields (ids, keys, class fields and array counts, see
 `Vlq.UInt32Form`) and from the PValues inside (`PValue.BodyForm`). -/
 
@@ -1017,12 +1018,12 @@ def SparseForm (datatype : UInt8) : List (UInt32 × PValue) → ByteArray → Pr
 def Value.Form : Value → ByteArray → Prop
   | .scalar value, input => ∃ flags body, (flags = 0x00 ∨ flags = 0x80) ∧
       input = bytes #[flags, value.datatype] ++ body ∧ value.BodyForm body
-  | .array datatype elements, input => ∃ flags countBytes, (flags = 0x10 ∨ flags = 0x90) ∧
+  | .array datatype elements, input => ∃ flags countBytes, (flags = 0x10 ∨ flags = 0x20 ∨ flags = 0x90) ∧
       input = bytes #[flags, datatype] ++ countBytes ++ elements ∧
       0 < arrayElementSize datatype ∧ elements.size % arrayElementSize datatype = 0 ∧
       Vlq.UInt32Form (UInt32.ofNat (elements.size / arrayElementSize datatype)) countBytes ∧
       elements.size / arrayElementSize datatype < 2 ^ 32
-  | .blobArray values, input => ∃ flags countBytes body, (flags = 0x10 ∨ flags = 0x90) ∧
+  | .blobArray values, input => ∃ flags countBytes body, (flags = 0x10 ∨ flags = 0x20 ∨ flags = 0x90) ∧
       input = bytes #[flags, DataType.blob] ++ countBytes ++ body ∧
       Vlq.UInt32Form (UInt32.ofNat values.length) countBytes ∧ values.length < 2 ^ 32 ∧
       BlobsForm values body

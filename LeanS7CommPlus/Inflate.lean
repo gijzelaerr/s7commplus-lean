@@ -265,7 +265,77 @@ def zlibPreset (dictionaries : List ByteArray) (data : ByteArray) (offset : Nat)
   let dictionary ← dictionaries.find? (adler32 · == id)
   pure (inflate dictionary (data.extract (offset + 6) data.size))
 
+/-! ## Streams without an end
+
+The program structure (`ProgramStructure`) is a zlib stream without a preset dictionary that
+ends after a block that is not the final one, without the checksum. -/
+
+/-- The flag of the final block and the kind of a block. -/
+def blockHeader (b : Bits) : Except Error (Nat × Nat × Bits) := do
+  let (last, b) ← b.bit
+  let (kind, b) ← b.read 2
+  pure (last, kind, b)
+
+/-- Decode blocks until the final one ends, or the input does between two blocks; the
+    position after the final block, if there was one. -/
+def completedBlocks : Nat → Bits → Window → Except Error (Window × Option Bits)
+  | 0, _, _ => .error .truncated
+  | fuel + 1, b, w =>
+    match blockHeader b with
+    | .error .truncated => .ok (w, none)
+    | .error e => .error e
+    | .ok (last, kind, b) => do
+      let (b, w) ← block kind b w
+      if last = 1 then pure (w, some b) else completedBlocks fuel b w
+
+/-- Inflate a zlib stream without a preset dictionary that may lack its final block and
+    checksum. Unlike `zlib.decompressobj`, which returns what it has, a stream that ends
+    within a block is an error. -/
+def zlibStream (data : ByteArray) : Except String ByteArray :=
+  if data.size < 2 then .error "no zlib header"
+  else
+    let cmf := (data.get! 0).toNat
+    let flags := (data.get! 1).toNat
+    if cmf % 16 ≠ 8 ∨ 7 < cmf / 16 ∨ flags / 32 % 2 = 1 ∨ (cmf * 256 + flags) % 31 ≠ 0 then .error "invalid zlib header"
+    else
+      match completedBlocks (8 * data.size + 1) { data := data.extract 2 data.size } { history := .empty, start := 0 } with
+      | .error .truncated => .error "the stream ends within a block"
+      | .error (.invalid message) => .error message
+      | .ok (w, none) => .ok w.history
+      | .ok (w, some b) =>
+        let tail := ((data.extract 2 data.size).extract ((b.pos + 7) / 8) ((b.pos + 7) / 8 + 4)).toList
+        if tail.length = 4 ∧ tail.foldl (fun n b => 256 * n + b.toNat) 0 ≠ (adler32 w.history).toNat then
+          .error "the checksum is wrong"
+        else .ok w.history
+
 /-! ## Properties -/
+
+/-- Blocks that end with a final one are decoded as `blocks` decodes them. -/
+theorem completedBlocks_blocks (fuel : Nat) (b b' : Bits) (w w' : Window)
+    (h : blocks fuel b w = .ok (b', w')) : completedBlocks fuel b w = .ok (w', some b') := by
+  induction fuel generalizing b w with
+  | zero => simp [blocks] at h
+  | succ fuel ih =>
+    simp only [blocks, bind, Except.bind, pure, Except.pure] at h
+    simp only [completedBlocks, blockHeader, bind, Except.bind, pure, Except.pure]
+    cases h₁ : b.bit with
+    | error e => simp [h₁] at h
+    | ok r₁ =>
+      cases h₂ : r₁.2.read 2 with
+      | error e => simp [h₁, h₂] at h
+      | ok r₂ =>
+        cases h₃ : block r₂.1 r₂.2 w with
+        | error e => simp [h₁, h₂, h₃] at h
+        | ok r₃ =>
+          simp only [h₁, h₂, h₃] at h ⊢
+          split at h
+          · rename_i hlast
+            simp only [Except.ok.injEq] at h
+            cases h
+            rw [ite_eq_left hlast]
+          · rename_i hlast
+            rw [ite_eq_right hlast]
+            exact ih _ _ h
 
 /-- A stored final block of fewer than 65536 bytes. -/
 def storedBlock (payload : ByteArray) : ByteArray :=

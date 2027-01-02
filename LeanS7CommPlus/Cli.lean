@@ -2,6 +2,8 @@ import LeanS7CommPlus.Lifecycle
 import LeanS7CommPlus.Multi
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
+import LeanS7CommPlus.ProgramIO
+import LeanS7CommPlus.Traces
 import LeanS7CommPlus.ProgramObjects
 import LeanS7CommPlus.ExploreXml
 import LeanS7CommPlus.Browse
@@ -46,9 +48,25 @@ transport:
                                        per item, then unsubscribe
     alarms                             the active alarms: a count, then one line per alarm
     subscribe-alarms COUNT             COUNT alarm notifications, then unsubscribe
+    alarm-messages                     the active alarms with their texts filled in, also from text lists
+    tag-details [BLOCK...]             retain, accessible, writable and visible of each tag
+    cycle-time | memory-usage | limits what the CPU says of itself, one "field value" line each
+    languages                          the LCIDs of the project languages
+    text-lists [LCID...]               the text lists
+    alarm-texts [LCID...]              the texts of every alarm the program can raise
+    alarm-classes                      the alarm classes of the program
+    program-structure                  the blocks and tag tables with their folders
+    snapshot DB                        every value of a data block at once
+    traces | stored-traces             the trace jobs, and the measurements on the memory card
+    load-snapshot DB TYPEINFO STAMP CLASSIC RETAIN VOLATILE --allow-control   write a snapshot back
+    reset-to-start-values DB --allow-control
+    create-trace NAME REQUEST TRIGGER INTERPRETATION SIZE --allow-control
+    enable-trace ID on|off --allow-control
+    delete-trace ID --allow-control    delete-stored-trace ID --allow-control
+    watch-block COUNT NAME REQUEST TRIGGER --allow-control   COUNT reports of a block watch, then end it
 
-`set-clock` and `set-operating-state` change the controller and run only with
-`--allow-control` after them.
+`set-clock`, `set-operating-state` and the commands above with `--allow-control` change the
+controller and run only with `--allow-control` after them.
 
 The multi-item commands read or write every item in as few requests as the limits allow
 and print, per item in order, the bytes as hex (`read-multi`), the datatype and bytes
@@ -144,7 +162,40 @@ def commandUsage : String :=
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | " ++
-    "reconnect | subscribe-reconnect COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
+    "reconnect | subscribe-reconnect COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT | alarm-messages | " ++
+    "tag-details [BLOCK...] | cycle-time | memory-usage | limits | languages | text-lists [LCID...] | alarm-texts [LCID...] | " ++
+    "alarm-classes | program-structure | snapshot DB | traces | stored-traces | " ++
+    "load-snapshot DB TYPEINFO STAMP CLASSIC RETAIN VOLATILE --allow-control | reset-to-start-values DB --allow-control | " ++
+    "create-trace NAME REQUEST TRIGGER INTERPRETATION SIZE --allow-control | enable-trace ID on|off --allow-control | " ++
+    "delete-trace ID --allow-control | delete-stored-trace ID --allow-control | " ++
+    "watch-block COUNT NAME REQUEST TRIGGER --allow-control)"
+
+/-- The commands on the program, its texts, the CPU and its jobs (`ProgramIO`). -/
+inductive ProgramCommand where
+  | alarmMessages
+  | tagDetails (blocks : Option (List BlockName))
+  | cycleTime
+  | memoryUsage
+  | limits
+  | languages
+  | textLists (languages : Option (List Nat))
+  | alarmTexts (languages : Option (List Nat))
+  | alarmClasses
+  | structure
+  | snapshot (db : UInt16)
+  | traces
+  | storedTraces
+  deriving Repr
+
+/-- Those that change the controller. -/
+inductive JobCommand where
+  | loadSnapshot (block : Snapshot.DataBlock)
+  | resetToStartValues (db : UInt16)
+  | createTrace (job : Traces.TraceJob)
+  | enableTrace (trace : UInt32) (enabled : Bool)
+  | deleteTrace (trace : UInt32)
+  | deleteStoredTrace (trace : UInt32)
+  | watchBlock (count : Nat) (job : Traces.WatchJob)
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -181,6 +232,8 @@ inductive Command where
   | subscribeReconnect (count : Nat) (variables : List (UInt32 × List UInt32))
   | alarms
   | subscribeAlarms (count : Nat)
+  | program (command : ProgramCommand)
+  | job (command : JobCommand)
 
 /-- A number below `bound`. -/
 def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
@@ -206,6 +259,51 @@ def parseBlockName (text : String) : BlockName :=
 def parsePath (text : String) : Option (UInt32 × List UInt32) :=
   match text.splitOn ":" with
   | area :: lids@(_ :: _) => do pure (← parseId area, ← lids.mapM parseId)
+  | _ => none
+
+/-- LCIDs, or those of the project when none are given. -/
+def parseLanguages : List String → Option (Option (List Nat))
+  | [] => some none
+  | languages => (languages.mapM (parseBelow (2 ^ 16) String.toNat?)).map some
+
+def parseProgramCommand : List String → Option ProgramCommand
+  | ["alarm-messages"] => some .alarmMessages
+  | ["tag-details"] => some (.tagDetails none)
+  | "tag-details" :: blocks => some (.tagDetails (some (blocks.map parseBlockName)))
+  | ["cycle-time"] => some .cycleTime
+  | ["memory-usage"] => some .memoryUsage
+  | ["limits"] => some .limits
+  | ["languages"] => some .languages
+  | "text-lists" :: languages => (parseLanguages languages).map .textLists
+  | "alarm-texts" :: languages => (parseLanguages languages).map .alarmTexts
+  | ["alarm-classes"] => some .alarmClasses
+  | ["program-structure"] => some .structure
+  | ["snapshot", db] => (parseDb db).map .snapshot
+  | ["traces"] => some .traces
+  | ["stored-traces"] => some .storedTraces
+  | _ => none
+
+/-- Bytes as hex, with `-` for none. -/
+def parseBytes (text : String) : Option ByteArray := if text == "-" then some .empty else parseHex text
+
+def parseJobCommand : List String → Option JobCommand
+  | ["load-snapshot", number, typeInfoRid, layoutStamp, classic, retain, volatile] => do
+    let layoutStamp ← parseBelow (2 ^ 64) parseNumber layoutStamp
+    pure (.loadSnapshot
+      { number := ← parseDb number, typeInfoRid := ← parseId typeInfoRid, layoutStamp := UInt64.ofNat layoutStamp
+        classic := ← parseBytes classic, retain := ← parseBytes retain, volatile := ← parseBytes volatile })
+  | ["reset-to-start-values", db] => (parseDb db).map .resetToStartValues
+  | ["create-trace", name, request, trigger, interpretation, size] => do
+    pure (.createTrace { name, request := ← parseHex request, trigger := ← parseHex trigger
+                         interpretation := ← parseHex interpretation, bufferSize := ← parseId size })
+  | ["enable-trace", trace, "on"] => (parseId trace).map (.enableTrace · true)
+  | ["enable-trace", trace, "off"] => (parseId trace).map (.enableTrace · false)
+  | ["delete-trace", trace] => (parseId trace).map .deleteTrace
+  | ["delete-stored-trace", trace] => (parseId trace).map .deleteStoredTrace
+  | ["watch-block", count, name, request, trigger] => do
+    let count ← count.toNat?
+    if count = 0 then none
+    pure (.watchBlock count { name, request := ← parseHex request, trigger := ← parseHex trigger })
   | _ => none
 
 def parseOtherCommand : List String → Option Command
@@ -247,6 +345,8 @@ def parseOtherCommand : List String → Option Command
       | "FB" => some .fb
       | "FC" => some .fc
       | "OB" => some .ob
+      | "SFB" => some .sfb
+      | "SFC" => some .sfc
       | _ => none
     pure (.propertiesOf type (parseBlockName block))
   | ["alarms"] => some .alarms
@@ -268,9 +368,9 @@ def parseOtherCommand : List String → Option Command
       match entry.splitOn "=" with
       | [tag, hex] => do pure (tag, ← parseHex hex)
       | _ => none).map .writeTags
-  | _ => none
+  | args => (parseProgramCommand args).map .program
 
-/-- The commands that change the controller's clock or operating state, without the
+/-- The commands that change the controller's clock, operating state, start values or jobs, without the
     `--allow-control` that must follow them. -/
 def parseControlCommand : List String → Option Command
   | ["set-clock", nanoseconds] => do
@@ -278,15 +378,15 @@ def parseControlCommand : List String → Option Command
     if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
   | ["set-operating-state", "STOP"] => some (.setOperatingState .stop)
   | ["set-operating-state", "RUN"] => some (.setOperatingState .run)
-  | _ => none
+  | args => (parseJobCommand args).map .job
 
-/-- Whether a command changes the controller's clock or operating state. -/
+/-- Whether a command changes the controller's clock or operating state, loads a data block or works on jobs. -/
 def Command.needsAllowControl : Command → Bool
-  | .setClock .. | .setOperatingState .. => true
+  | .setClock .. | .setOperatingState .. | .job .. => true
   | _ => false
 
-/-- A command line: `set-clock` and `set-operating-state` only with `--allow-control` after
-    them, every other command without it. -/
+/-- A command line: `set-clock`, `set-operating-state` and a `JobCommand` only with `--allow-control`
+    after them, every other command without it. -/
 def parseCommand (args : List String) : Option Command :=
   match args.getLast? with
   | some "--allow-control" => parseControlCommand args.dropLast
@@ -302,7 +402,7 @@ def blockPropertiesLines (p : BlockProperties) : List String :=
   let time (field : String) (value : Option UInt64) := value.toList.map fun v => s!"{field} {v.toNat}"
   let texts (field : String) (entries : List (UInt32 × ByteArray)) :=
     entries.map fun (lcid, text) => s!"{field} {lcid.toNat} {textOf text}"
-  [s!"type {p.blockType.getD s!"class {p.classId.toNat}"}"] ++
+  [s!"type {p.blockType.getD s!"class {p.classId.toNat}"}"] ++ (if p.isFailsafe then ["failsafe yes"] else []) ++
     p.name.toList.map (fun name => s!"name {decodeName name}") ++
     number "number" p.number ++ number "language" p.language ++
     number "load-memory" p.loadMemory ++ number "work-memory" p.workMemory ++
@@ -414,11 +514,12 @@ def parseCommands (args : List String) : Option (List Command) :=
 /-- The commands s7commplus runs once more after reconnecting when `auto_reconnect` is on
     and the connection dropped: the reads it decorates with `_retry_on_dropped_connection`
     (`db_read`, `db_read_multi`, `read_symbolic`, `read_symbolic_multi`, `read_tag`,
-    `read_tags`, `read_values`, `get_cpu_state`, `read_identification`, `get_plc_time`, `browse`). No write
+    `read_tags`, `read_values`, `get_cpu_state`, `read_identification`, `get_plc_time`, `browse` and those
+    of a `ProgramCommand`). No write
     is ever run again. -/
 def Command.retriedOnDrop : Command → Bool
   | .read .. | .readMulti .. | .readLids .. | .readLidsMulti .. | .readTag .. | .readTags .. | .readValues ..
-  | .cpuState | .identify | .clock | .browse => true
+  | .cpuState | .identify | .clock | .browse | .program .. => true
   | _ => false
 
 def notificationLine (notification : Notification) : String :=
@@ -440,6 +541,9 @@ structure CliOps (σ : Type) (m : Type → Type) extends SessionOps σ m where
   subscribeAlarms : σ → AlarmOptions → m (σ × UInt32)
   receiveAlarmNotification : σ → m (σ × AlarmEvent)
   unsubscribeAlarms : σ → UInt32 → m σ
+  createWatch : σ → Traces.WatchJob → m (σ × Traces.Watch)
+  receiveWatchResult : σ → Traces.Watch → m (σ × Traces.WatchResult)
+  deleteWatch : σ → Traces.Watch → m σ
   clock : Clock m
   /-- Print a line of output. -/
   println : String → m Unit
@@ -461,10 +565,92 @@ def PlcSession.cliOps (σ : Type) [PlcSession σ] : CliOps σ IO :=
     subscribeAlarms := PlcSession.subscribeAlarms
     receiveAlarmNotification := PlcSession.receiveAlarmNotification
     unsubscribeAlarms := PlcSession.unsubscribeAlarms
+    createWatch := PlcSession.createWatch
+    receiveWatchResult := PlcSession.receiveWatchResult
+    deleteWatch := PlcSession.deleteWatch
     clock := ioClock
     println := IO.println
     flush := do (← IO.getStdout).flush
     dictionariesIn := readDictionaries }
+
+/-! ## The lines of the program commands -/
+
+/-- Fields behind each other on a line, each escaped. -/
+def row (fields : List String) : String := "\t".intercalate (fields.map escapeField)
+
+def yesNo (value : Bool) : String := if value then "yes" else "no"
+def orDash (value : Option String) : String := value.getD "-"
+def utf8 (raw : ByteArray) : String := String.ofList (AlarmText.utf8Text raw)
+def bytesText (raw : ByteArray) : String := if raw.size = 0 then "-" else toHex raw
+
+def fieldLines (fields : List (String × Option Int)) : List String :=
+  fields.filterMap fun (name, value) => value.map fun v => s!"{name} {v}"
+
+def cycleTimeLines (t : CpuUsage.CycleTime) : List String :=
+  fieldLines [("current", t.current), ("shortest", t.shortest), ("longest", t.longest), ("minimum", t.minimum),
+    ("monitoring", t.monitoring)]
+
+def memoryLines (m : CpuUsage.MemoryUsage) : List String :=
+  [("load", m.load), ("work", m.work), ("code", m.code), ("data", m.data), ("retain", m.retain)].filterMap fun (name, area) =>
+    area.map fun a => s!"{name} {a.total} {a.used}"
+
+def limitsLines (l : CpuUsage.Limits) : List String :=
+  fieldLines [("tags-per-read", l.tagsPerRead), ("tags-per-write", l.tagsPerWrite), ("subscriptions", l.subscriptions),
+    ("subscriptions-free", l.subscriptionsFree), ("subscribed-tags", l.subscribedTags),
+    ("subscribed-tags-free", l.subscribedTagsFree), ("subscription-memory", l.subscriptionMemory),
+    ("subscription-memory-free", l.subscriptionMemoryFree)]
+
+def textListLines (t : TextLibrary.TextLists) : List String :=
+  (t.names.map fun (name, number) => row ["name", name, toString number]) ++
+    t.lists.flatMap fun list => list.texts.map fun (value, text) =>
+      row [toString list.number, toString list.languageId, toString value, utf8 text]
+
+/-- The texts of an alarm that are not empty: `info`, `alarm` and `additional1` to `additional9`. -/
+def alarmTextFields (texts : AlarmTexts) : List (String × ByteArray) :=
+  (("info", texts.infoText) :: ("alarm", texts.alarmText) ::
+    texts.additionalTexts.mapIdx fun i text => (s!"additional{i + 1}", text)).filter (·.2.size ≠ 0)
+
+def alarmTextLines (found : List (Nat × List (Nat × AlarmTexts))) : List String :=
+  found.flatMap fun (language, alarms) => alarms.flatMap fun (id, texts) =>
+    (alarmTextFields texts).map fun (kind, text) => row [toString id, toString language, kind, utf8 text]
+
+def alarmClassLines (c : AlarmClasses.AlarmClass) : List String :=
+  let names (kind : String) (texts : List (Int × String)) := texts.map fun (lcid, text) => row [kind, toString c.id, toString lcid, text]
+  row ["class", toString c.id, c.name, orDash (c.priority.map toString), orDash (c.acknowledge.map yesNo)] ::
+    names "display-name" c.displayNames ++ names "short-name" c.shortNames
+
+def programLines (p : ProgramStructure.Program) : List String :=
+  let folder (names : List String) := "/".intercalate names
+  (p.blocks.map fun b => row ["block", toString b.relationId, b.blockType, toString b.number, b.name, b.subtype, b.language,
+    b.modified, folder b.folder]) ++
+    p.tagTables.map fun t => row ["tag-table", t.name, t.modified, folder t.folder]
+
+def snapshotLines (b : Snapshot.DataBlock) : List String :=
+  [s!"type-info {showCode b.typeInfoRid.toUInt64}", s!"layout-stamp {showCode b.layoutStamp}", s!"classic {bytesText b.classic}",
+   s!"retain {bytesText b.retain}", s!"volatile {bytesText b.volatile}"]
+
+def traceLine (t : Traces.Trace) : String :=
+  row [showCode t.objectId.toUInt64, t.name, orDash (t.enabled.map yesNo), orDash (t.permanent.map yesNo),
+    orDash (t.created.map (toString ·.toNat)), orDash (t.bufferSize.map toString), yesNo (Traces.completed t.result),
+    bytesText t.request, bytesText t.trigger, bytesText t.interpretation, bytesText t.samples]
+
+def measurementLine (t : Traces.Measurement) : String :=
+  row [showCode t.objectId.toUInt64, t.name, orDash (t.activated.map (toString ·.toNat)),
+    orDash (t.saved.map (toString ·.toNat)), orDash (t.sequenceNumber.map toString), orDash (t.bufferSize.map toString),
+    bytesText t.request, bytesText t.trigger, bytesText t.interpretation, bytesText t.samples]
+
+/-- An active alarm: its id, state and class, then each text with its values and text lists filled in. -/
+def alarmMessageLines (lists : TextLibrary.TextLists) (r : AlarmRecord) : List String :=
+  let info := AlarmClasses.hmiInfo r.hmiInfo.toList
+  let number (field : AlarmClasses.HmiDetails → Nat) := orDash ((info.bind (·.details)).map fun d => toString (field d))
+  row ["alarm", toString r.cpuAlarmId, r.state, number (·.alarmClass.toNat), number (·.producer.toNat),
+      orDash (info.map (toString ·.priority.toNat))] ::
+    (AlarmText.shownTexts r none (some lists.forAlarms)).flatMap fun texts =>
+      [("info", texts.infoText), ("alarm", texts.alarmText)].filterMap fun (kind, text) =>
+        if text.isEmpty then none else some (row [kind, toString r.cpuAlarmId, toString texts.languageId, text])
+
+def tagDetailsLine (tag : Tag) : String :=
+  row [tag.name, yesNo tag.retain, yesNo tag.accessible, yesNo tag.writable, yesNo tag.visible]
 
 section Run
 variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
@@ -492,6 +678,109 @@ def receiveAlarmsW (ops : CliOps σ m) : Nat → σ → m σ
 def someDictionariesW (ops : CliOps σ m) (directory : String) : m (List ByteArray) := do
   let dictionaries ← ops.dictionariesIn directory
   if dictionaries.isEmpty then failW s!"no preset dictionaries in {directory}" else pure dictionaries
+
+def printLines (ops : CliOps σ m) (lines : List String) : m Unit := do
+  for line in lines do ops.println line
+
+/-- Run a command on the program, its texts, the CPU or its jobs. -/
+def runProgramW (ops : CliOps σ m) (session : σ) : ProgramCommand → m σ
+  | .alarmMessages => do
+    let (session, lists) ← ops.readTextLists session
+    let (session, alarms) ← ops.readAlarms session
+    printLines ops (alarms.flatMap (alarmMessageLines lists))
+    pure session
+  | .tagDetails none => do
+    let (session, tags) ← ops.allTags session
+    printLines ops (tags.map tagDetailsLine)
+    pure session
+  | .tagDetails (some blocks) => do
+    let (session, tags) ← ops.tagsOf session blocks
+    printLines ops (tags.map tagDetailsLine)
+    pure session
+  | .cycleTime => do
+    let (session, found) ← ops.readCycleTime session
+    printLines ops (cycleTimeLines found)
+    pure session
+  | .memoryUsage => do
+    let (session, found) ← ops.readMemoryUsage session
+    printLines ops (memoryLines found)
+    pure session
+  | .limits => do
+    let (session, found) ← ops.readLimits session
+    printLines ops (limitsLines found)
+    pure session
+  | .languages => do
+    let (session, found) ← ops.readLanguages session
+    printLines ops (found.map toString)
+    pure session
+  | .textLists languages => do
+    let (session, found) ← ops.readTextLists session languages
+    printLines ops (textListLines found)
+    pure session
+  | .alarmTexts languages => do
+    let (session, found) ← ops.readAlarmTexts session languages
+    printLines ops (alarmTextLines found)
+    pure session
+  | .alarmClasses => do
+    let (session, found) ← ops.readAlarmClasses session
+    printLines ops (found.flatMap alarmClassLines)
+    pure session
+  | .structure => do
+    let (session, found) ← ops.readProgramStructure session
+    printLines ops (programLines found)
+    pure session
+  | .snapshot db => do
+    let (session, found) ← ops.takeSnapshot session db
+    printLines ops (snapshotLines found)
+    pure session
+  | .traces => do
+    let (session, found) ← ops.readTraces session true
+    printLines ops (found.map traceLine)
+    pure session
+  | .storedTraces => do
+    let (session, found) ← ops.readMeasurements session true
+    printLines ops (found.map measurementLine)
+    pure session
+
+/-- `count` reports of a block watch, each printed as it arrives. -/
+def receiveWatchW (ops : CliOps σ m) (watch : Traces.Watch) : Nat → σ → m σ
+  | 0, session => pure session
+  | count + 1, session => do
+    let (session, result) ← ops.receiveWatchResult session watch
+    ops.println s!"{result.sequenceNumber} {orDash (result.enabled.map yesNo)} {bytesText result.data}"
+    ops.flush
+    receiveWatchW ops watch count session
+
+/-- Run a command that loads a data block or works on jobs. -/
+def runJobW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : JobCommand → m σ
+  | .loadSnapshot block => do
+    let session ← ops.loadSnapshot session block limits.maxRequestBytes
+    ops.println "ok"
+    pure session
+  | .resetToStartValues db => do
+    let session ← ops.resetToStartValues session db limits.maxRequestBytes
+    ops.println "ok"
+    pure session
+  | .createTrace job => do
+    let (session, trace) ← ops.createTrace session job
+    ops.println (showCode trace.toUInt64)
+    pure session
+  | .enableTrace trace enabled => do
+    let session ← ops.setTraceEnabled session trace enabled
+    ops.println "ok"
+    pure session
+  | .deleteTrace trace => do
+    let session ← ops.deleteTrace session trace
+    ops.println "ok"
+    pure session
+  | .deleteStoredTrace trace => do
+    let session ← ops.deleteMeasurement session trace
+    ops.println "ok"
+    pure session
+  | .watchBlock count job => do
+    let (session, watch) ← ops.createWatch session job
+    let session ← receiveWatchW ops watch count session
+    ops.deleteWatch session watch
 
 /-- Run a command on an open session and print its output, in any monad. -/
 def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Command → m σ
@@ -679,6 +968,8 @@ def runCommandW (ops : CliOps σ m) (limits : BatchLimits) (session : σ) : Comm
     let (session, id) ← ops.subscribeAlarms session {}
     let session ← receiveAlarmsW ops count session
     ops.unsubscribeAlarms session id
+  | .program command => runProgramW ops session command
+  | .job command => runJobW ops limits session command
 
 end Run
 

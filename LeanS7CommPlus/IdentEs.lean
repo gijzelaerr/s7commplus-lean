@@ -100,7 +100,7 @@ def blockDetails (dictionaries : List ByteArray) (relationId : UInt32) (items : 
     Except String (BlockProperties × BlockDetails) :=
   match objectAttributes relationId items with
   | some (classId, attributes) =>
-    let p := blockPropertiesOf classId attributes
+    let p := blockPropertiesOf relationId classId (objectClassFlags relationId items) attributes
     .ok (p, details p (identEsDocument dictionaries (attributeValue attributes BlockAttribute.identEs)))
   | none => .error s!"EXPLORE reply holds no object {relationId.toNat}"
 

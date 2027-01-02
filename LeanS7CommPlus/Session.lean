@@ -7,6 +7,7 @@ import LeanS7CommPlus.Access
 import LeanS7CommPlus.Write
 import LeanS7CommPlus.Subscription
 import LeanS7CommPlus.Alarms
+import LeanS7CommPlus.ObjectRequests
 
 /-!
 # Plain V1 sessions
@@ -347,6 +348,14 @@ inductive Request where
   | createAlarmSubscription (subscription : AlarmSubscription)
   /-- EXPLORE of the alarm subsystem's active alarms (`alarmExplorePayload`). -/
   | exploreAlarms
+  /-- GetMultiVariables of several variables of one object (`variablesPayload`). -/
+  | readVariables (objectId : UInt32) (variables : List UInt32) (form : QualifierForm)
+  /-- GetVarSubstreamed of what a path of ids below an object names (`pathPayload`). -/
+  | readPath (objectId : UInt32) (path : List UInt32)
+  /-- SetVarSubstreamed of an encoded value to such a path (`pathWritePayload`). -/
+  | writePath (objectId : UInt32) (path : List UInt32) (value : ByteArray)
+  /-- CreateObject of an encoded object in another, such as a trace job (`Traces`). -/
+  | createIn (parent : UInt32) (object : ByteArray)
 
 def Request.function : Request → UInt16
   | .initSsl => FunctionCode.initSsl
@@ -369,6 +378,10 @@ def Request.function : Request → UInt16
   | .subscriptionCredit .. => FunctionCode.setVariable
   | .createAlarmSubscription _ => FunctionCode.createObject
   | .exploreAlarms => FunctionCode.explore
+  | .readVariables .. => FunctionCode.getMultiVariables
+  | .readPath .. => FunctionCode.getVarSubstreamed
+  | .writePath .. => FunctionCode.setVarSubstreamed
+  | .createIn .. => FunctionCode.createObject
 
 /-- The phase a request may be sent in. -/
 def Request.phase : Request → Phase
@@ -414,6 +427,10 @@ def Request.payload (session : Session) : Request → ByteArray
     setVariablePayload subscriptionId subscriptionCreditLimitAddress (PValue.int creditLimit).encode
   | .createAlarmSubscription subscription => encodeAlarmSubscription subscription
   | .exploreAlarms => alarmExplorePayload
+  | .readVariables objectId variables form => variablesPayload objectId variables form
+  | .readPath objectId path => pathPayload objectId path
+  | .writePath objectId path value => pathWritePayload objectId path value
+  | .createIn parent object => alarmRequestSet parent ++ object
 
 /-- Send `request`: the frame to put on the wire and the session after it, or `none`
     when the request is not allowed in the session's phase. -/

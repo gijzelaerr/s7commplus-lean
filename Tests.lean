@@ -2852,7 +2852,9 @@ def fakeProgram (blockName : String) (modified : ByteArray) (alone : Bool) :
     getVariable := fun _ _ _ => throw (IO.userError "none")
     setVariable := fun _ _ _ _ => throw (IO.userError "none")
     qualifierForm := fun _ => .fixed
-    frameOverhead := fun _ => 0 }
+    frameOverhead := fun _ => 0
+    request := fun _ _ => throw (IO.userError "none")
+    sessionObject := fun _ => 0 }
 
 /-- Browsing some blocks, and noticing a changed program (`Browse`). -/
 def testProgramCatalog : IO Unit := do
@@ -3034,8 +3036,9 @@ def testArrayFlag80 : IO Unit := do
   check (decode ("900216" ++ label) == decode ("100216" ++ label)) "0x90 and 0x10 arrays agree"
   check (toHex (Value.array DataType.usint (hexBytes label)).encode == "100216" ++ label)
     "the encoder writes 0x10"
-  -- other array kinds stay refused
-  check (decode ("200216" ++ label)).isNone "a dynamic array (0x20) is refused"
+  -- an address array, as an S7-1500 sends its project languages
+  check (decode ("200216" ++ label) == decode ("100216" ++ label)) "0x20 and 0x10 arrays agree"
+  check (decode ("300216" ++ label)).isNone "other array kinds are refused"
   check (decode ("b00216" ++ label)).isNone "flags 0xb0 are refused"
 
 /-- A comparable form of per-item read results. -/
@@ -3395,9 +3398,10 @@ def testAlarmText : IO Unit := do
   shows "@4%s@ @4%.3g@ @4%.20f@" "0.10000000149011612 0.1 0.10000000149011611938"
   shows "@5%d@ @5%s@ @6%s@ @1%#x@ @0%.1f%%@" "1 True 机 0x1234 21.5%"
   -- What a format cannot show keeps its token, and so does a value that was not sent.
-  for text in ["@3%d@", "@0%x@", "@9%d@", "@1%b@", "@1%d%d@", "@1d@", "@1%99999d@", "@0000000001%d@", "a@b.c"] do
+  for text in ["@3%d@", "@0%x@", "@9%d@", "@1%d%d@", "@1d@", "@1%99999d@", "@0000000001%d@", "a@b.c"] do
     shows text text
   shows "@3%f@" "inf"
+  shows "@1%b@" "1001000110100"
   let bad := String.ofList (AlarmText.utf8Text ⟨#[0x61, 0xE2, 0x82, 0x62, 0xFF, 0xC3, 0xB6]⟩)
   check (bad == "a\uFFFDb\uFFFDö") "invalid UTF-8 is replaced as Python replaces it"
 
@@ -3600,17 +3604,122 @@ def testExploreTags : IO Unit := do
   check ((ExploreTags.dataBlocks (stream.extract 0 60)).toOption.isNone && (ExploreTags.dataBlocks .empty).toOption == some [])
     "a block list cut short, and none"
 
+/-- The CPU's limits, memory and cycle time in real replies
+    (`fixtures/s7-1200-1500-cpu-and-program.json`). -/
+def testCpuUsage : IO Unit := do
+  let limits (hex : String) := (CpuUsage.readValues 10 false (hexBytes hex)).toOption.map (·.map (·.2))
+  check (limits "9089f0808082b48013010008817a0200088f50030008a08000050008806406000880640004c182b1d0808bf9ffc3002500000000" ==
+    some [250, 2000, 524288, 100, 100]) "limits of a CPU 1511-1 PN V2.9.9"
+  check (limits "9089f0808082b48013010008817a0200088f50030008a080000004c182b1d0808bf9ffc305c182b1d0808bf9ffc306c182b1d0808bf9ffc3002700000000" ==
+    some [250, 2000, 524288]) "limits and what is free of a CPU 1511-1 PN V2.9.9"
+  check (limits "9089f0808085f0801301000828020008831003000886a00005000832060008320004c182b1d0808bf9ffc3002a00000000" ==
+    some [40, 400, 102400, 50, 50]) "limits of a CPU 1211C V4.7"
+  check (limits "9089f0808082b480130100" == none) "limits cut short"
+  check (CpuUsage.limitsOf [(0, 100), (3, 7)] ==
+    { tagsPerRead := some 100, tagsPerWrite := none, subscriptions := none, subscriptionsFree := some 7, subscribedTags := none
+      subscribedTagsFree := none, subscriptionMemory := none, subscriptionMemoryFree := none }) "a limit the PLC left out"
+  let memory (values card : String) := (CpuUsage.memoryUsage (hexBytes values) (hexBytes card)).toOption
+  check (memory "00010005c080000200058fa247030004f0000400048c7805000484d80006000481e1010700040008000400090004000a00040000001000000000"
+      "0001000400020004aeb00000001200000000" ==
+    some { load := some ⟨1048576, 250183⟩, work := some ⟨76800, 28801⟩, code := none, data := none, retain := some ⟨14336, 1656⟩ })
+    "memory of a CPU 1211C V4.7"
+  check ((memory "00010005000200050003000485c5200400048e1c050004c9b00006000483830f07000489b000080004c0800009000482b2600a0004d02f00000b00000000"
+      "000100048280d000020004d7d00000000d00000000").map (fun m => (m.load.map (·.total), m.code, m.data, m.retain)) ==
+    some (some 4204544, some ⟨153600, 10287⟩, some ⟨1048576, 39264⟩, some ⟨90784, 1820⟩)) "memory of a CPU 1511-1 PN V2.9.9"
+  check ((CpuUsage.cycleTime (hexBytes "0001001180c7c3a3000200110003001180fa8900040011bd8440050011bd844000001400000000")).toOption ==
+    some { current := some 1000000, shortest := some 1000000, longest := some 2000000, minimum := some 0, monitoring := some 150000000 })
+    "cycle time of a CPU 1211C V4.7"
+
+/-- Text lists, alarm texts, languages and alarm classes. The libraries are what s7commplus's
+    encoders write, the languages and list names are real replies. -/
+def testProgramTexts : IO Unit := do
+  let items (hex : String) : List Item := (exploreItems (hexBytes hex) true true).toOption.getD []
+  check ((TextLibrary.languages (items "00000000010aa100000072a4403000a18a380407a4412000a18a360407845e8280802000a2a18a370407845e8280802000a2a2a18a380000a4412000a18a370000845e8280802000a2a2a189a00072bf472000a2a200000000")).toOption ==
+    some [1031]) "languages of a CPU 1211C V4.7, which has no list of them"
+  check ((TextLibrary.languages (items "000000000105a100000072a4403000a3951d20030204070409a18a380407a4412000a18a360407845e8280802000a2a18a370407845e8280802000a2a2a18a380409a4412000a18a360409845e8280802000a2a18a370409845e8280802000a2a2a18a380000a4412000a18a370000845e8280802000a2a2a18a350fffc1462000a2a18a350000c1472000a2a189a00072bf472000a2a200000000")).toOption ==
+    some [1031, 1033]) "languages of a CPU 1511-1 PN V2.9.9"
+  check ((TextLibrary.languages []).toOption == none) "no reply, no languages"
+  let names := (TextLibrary.listNamesOf (hexBytes "00000006000200000006001b00ff003400fe004a00fd00640008007f53595354454d5f53446961675337505f435055546578744c69620053595354454d5f53446961675f494f546578744c696245780053595354454d5f53446961675f416c61726d4361740053595354454d5f53446961675f416c61726d4361744c6f6e670053595354454d5f53446961675f416c61726d43617453686f72740053595354454d5f53446961675337505f494f546578746c6962466c617400").toList).toOption.getD []
+  check (names.length == 6 && names.contains ("SYSTEM_SDiagS7P_CPUTextLib", 2) && names.contains ("SYSTEM_SDiag_AlarmCatShort", 253))
+    "names of the system's text lists"
+  let object (hex : String) : List Item := items ("000000000101a1" ++ hex ++ "00000000")
+  let lists := (TextLibrary.textLists 1031 (object "8a370407845e0000a38460101402001a0200000000000000100000001a000000010000000200100000000020020000000000000010000000200000000200000004000800000008000e000000a38461001400130200000013000000040053544f50030052554ea2")).toOption
+  check (lists == some [{ number := 2, languageId := 1031, texts := [(4, "STOP".toUTF8), (8, "RUN".toUTF8)] }]) "a text list"
+  check ((TextLibrary.textLists 1033 (object "8a370407845e0000a38460101402001a0200000000000000100000001a000000010000000200100000000020020000000000000010000000200000000200000004000800000008000e000000a38461001400130200000013000000040053544f50030052554ea2")).toOption.isNone) "a text list of another language"
+  let found : TextLibrary.TextLists := { languages := [1031], lists := lists.getD [], names := [("Modes", 2)] }
+  check (found.find (.name "Modes".toList) 8 1031 == some "RUN".toUTF8 && found.find (.number 2) 5 1031 == none &&
+    found.find (.name "Other".toList) 8 1031 == none) "a text by its list's name"
+  let alarms := (TextLibrary.configuredAlarmTexts 1031 (object "8a360407845e0000a38460101403001c0200000000000000200000001c0000000100000000007e8a10000000001a0200000000000000100000001a000000010000000d0010000000001e0200000000000000080000001e000000020000000008000000010e000000a384610014001b020000001b0000000400696e666f0b00416c61726d204031256440a2")).toOption
+  check (alarms.map (·.map fun (id, t) => (id, t.infoText, t.alarmText)) ==
+    some [(0x8A7E0000000D0000, "info".toUTF8, "Alarm @1%d@".toUTF8)]) "a configured alarm text"
+  let values : List (UInt32 × List UInt8) := [(0, []), (0x02000006, [0, 0, 0, 8])]
+  check (String.ofList (AlarmText.fill values "Mode @1%t#2K@, @1%t#Modes@, @1%t#3K@".toList (found.forAlarms.lookup 1031)) ==
+    "Mode RUN, RUN, @1%t#3K@") "texts from text lists in an alarm text"
+  check (AlarmClasses.hmiInfo (hexBytes "010200010000002a030000000022050100").toList ==
+    some { syntaxId := 258, version := 1, clientAlarmId := 42, priority := 3, details := some ⟨34, 5, 1, 0⟩ } &&
+    AlarmClasses.hmiInfo (hexBytes "010200010000002a03000000").toList == none) "HMI information"
+  check ((AlarmClasses.alarmClasses [.objectStart 3 2520 0 0 0, .objectEnd]).toOption == some AlarmClasses.standardClasses)
+    "the alarm classes every program has"
+
+/-- The folders of a program (a document shaped as TIA Portal writes it, with made up names). -/
+def testProgramStructure : IO Unit := do
+  let doc := "<P><Entity Id=\"Target\"><TagTables><TagTable Name=\"11_M\" LoadRelevantModifiedTime=\"t\"/></TagTables>" ++
+    "<GroupStructureV2><Unit Name=\"\"><ProgramBlocks><Group Name=\"Data\"><OnlineId>_x0032_316173412</OnlineId>" ++
+    "<Group Name=\"In\"><OnlineId>_x0032_316173413</OnlineId></Group></Group></ProgramBlocks></Unit></GroupStructureV2></Entity>" ++
+    "<Entity Id=\"Block\" Rid=\"2316173412\"><Header Name=\"A\" Number=\"100\" Type=\"DB\"/></Entity>" ++
+    "<Entity Id=\"Block\" Rid=\"2316173413\"><Header Name=\"B\" Number=\"101\" Type=\"DB\"/></Entity></P>"
+  let program := ((Xml.document doc).bind ProgramStructure.ofDocument).toOption
+  check (program.map (·.blocks.map fun b => (b.relationId, b.name, b.number, b.folder)) ==
+    some [(0x8A0E0064, "A", 100, ["Data"]), (0x8A0E0065, "B", 101, ["Data", "In"])]) "blocks with their folders"
+  check (program.map (·.tagTables) == some [{ name := "11_M", modified := "t", folder := [] }]) "a tag table in no folder"
+  check ((ProgramStructure.programStructure []).toOption == none) "no reply, no program"
+
+/-- Trace jobs and block watches. -/
+def testTraces : IO Unit := do
+  let items (hex : String) : List Item := (exploreItems (hexBytes hex) true true).toOption.getD []
+  check ((Traces.traces (items "00000000012da10000000795163000a3816900150a5469734a6f62436f6e74a200000000")).toOption.map (·.length) == some 0)
+    "a CPU 1511-1 PN V2.9.9 without trace jobs"
+  check ((Traces.traces []).toOption.isNone) "no reply, no traces"
+  let job : Traces.TraceJob := { name := "T", request := bytes #[1], trigger := bytes #[2], interpretation := bytes #[3]
+                                 bufferSize := 300, clientData := some (bytes #[4]), permanent := false }
+  -- The bytes s7commplus sends (its tests/test_trace.py).
+  check (Traces.traceObject job == hexBytes ("a1000000d3bf4a2000a3816900150154a395050014000101a395060014000102" ++
+    "a3bb5f0004822ca3bf4c0014000103a3bb600014000104a39501000100a200000000")) "the object of a trace job"
+  check (Traces.watchObject { name := "W", request := bytes #[1], trigger := bytes #[2] } ==
+    hexBytes "a1000000d395150000a3816900150157a395050014000101a395060014000102a39503000100a200000000") "the object of a watch job"
+  check ((Traces.checkBytes [("request", bytes #[1]), ("trigger", .empty)]).toOption.isNone) "a job without a trigger"
+  let result : Traces.WatchResult := { sequenceNumber := 1, enabled := some true, data := hexBytes "800000030000000200000000" }
+  check ([0, 4, 8, 9].map result.rlo == [some (some true), some (some false), some none, none] &&
+    [0, 4, 8, 9].map result.executions == [some 3, some 2, some 0, none]) "watch points"
+
+/-- Snapshots: what a load needs of the block. -/
+def testSnapshot : IO Unit := do
+  let block : Snapshot.DataBlock := { number := 8, typeInfoRid := 0x92000005, layoutStamp := 77, classic := bytes #[1, 2]
+                                      retain := bytes #[3], volatile := .empty }
+  let bodies (sizes : List Nat) : List ByteArray :=
+    [Snapshot.encodeValueReply (.rid 0x92000005), Snapshot.encodeValueReply (.ulint 77)] ++
+      sizes.map fun n => Snapshot.encodeValueReply (.udint (UInt32.ofNat n))
+  check ((Snapshot.mayLoad block (bodies [2, 1, 0])).toOption.isSome) "the layout of the snapshot"
+  check ((Snapshot.mayLoad block (bodies [2, 1, 4])).toOption.isNone && (Snapshot.mayLoad block (bodies [2, 1])).toOption.isNone)
+    "another layout, and a reply too few"
+  check (Snapshot.tooLarge block 900 20 == none && (Snapshot.tooLarge { block with retain := ⟨Array.replicate 900 0⟩ } 900 20).isSome)
+    "a part that does not fit in one request"
+
 /-- Blocks by name or number (s7commplus `_block_rid`). -/
 def testBlockLookup : IO Unit := do
   let object (rid cls : UInt32) (name : String) (number : Option Nat) : ProgramObject :=
     { relationId := rid, classId := cls, name, language := none, knowhowProtected := false, unlinked := false, number }
-  let some fb := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) == some "FB" | check false "an FB class"
-  let some fc := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) == some "FC" | check false "an FC class"
+  let some fb := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) 0 == some "FB" | check false "an FB class"
+  let some fc := (List.range 0x3000).find? fun i => blockTypeOf (UInt32.ofNat i) 0 == some "FC" | check false "an FC class"
   let objects := [object 1 (UInt32.ofNat fc) "Pump" (some 4), object 2 (UInt32.ofNat fb) "Pump" none, object 3 (UInt32.ofNat fb) "Fan" (some 4)]
   check ((findObject .fb (.name "Pump") objects).toOption == some 2 && (findObject .fb (.number 4) objects).toOption == some 3 &&
     (findObject .fc (.number 4) objects).toOption == some 1) "a block of its type"
   check ((findObject .ob (.number 4) objects).toOption == none && (findObject .fb (.name "Valve") objects).toOption == none)
     "a block that is not there"
+  let system := [object 0x8A200004 (UInt32.ofNat fb) "TON" (some 4), object 0x8A210001 (UInt32.ofNat fc) "GET" (some 1)]
+  check ((findObject .sfb (.number 4) system).toOption == some 0x8A200004 && (findObject .fc (.name "GET") system).toOption == some 0x8A210001 &&
+    (findObject .sfb (.number 4) objects).toOption == none) "system blocks, also by their plain type"
+  check (failsafeOf 0x40000002 && !failsafeOf 2) "a failsafe block"
   check ((findDataBlock "B" [(7, "A", 1), (8, "B", 2)]).toOption == some 8 && (findDataBlock "C" [(7, "A", 1)]).toOption == none)
     "a data block by name"
 
@@ -3634,7 +3743,7 @@ def testExploreXml : IO Unit := do
   IO.println "explore XML: ok"
 
 def testProgramObjects : IO Unit := do
-  let o : ProgramObject := ⟨0x8A0E0001, 2574, "", none, false, false, none⟩
+  let o : ProgramObject := { relationId := 0x8A0E0001, classId := 2574, name := "", language := none, knowhowProtected := false, unlinked := false, number := none }
   let lang (array : Bool) (dt : UInt8) (b : List UInt8) := (o.apply ProgramAttribute.language array dt ⟨b.toArray⟩).language
   check (lang false DataType.usint [5] == some 5) "USInt language"
   check (lang false DataType.uint [0x01, 0x2c] == some 300) "UInt language, two bytes big-endian"
@@ -3655,7 +3764,7 @@ def testIdentEs : IO Unit := do
   let p (classId : UInt32) (typeInfo : Option UInt32) : BlockProperties := {
     classId, name := none, number := some 5, language := none, loadMemory := none, workMemory := none,
     codeModified := none, interfaceModified := none, dataModified := none, lastLoaded := none,
-    title := [], comment := [], typeInfoRid := typeInfo, hasIdentEs := true }
+    title := [], comment := [], typeInfoRid := typeInfo, hasIdentEs := true, relationId := 0, classFlags := 0 }
   let doc := (Xml.document ("<IdentES><HeaderData Author=\"A\" Version=\"0.2\" />" ++
     "<DatablockType type=\"DBOfType\" oftype=\"UDT\" ofname=\"Motor\" ofnumber=\" 7\" /></IdentES>")).toOption
   let d := details (p 2574 (some 0x92000005)) doc
@@ -3807,6 +3916,11 @@ def main : IO Unit := do
   testExploreXml
   testExploreTags
   testBlockLookup
+  testCpuUsage
+  testProgramTexts
+  testProgramStructure
+  testTraces
+  testSnapshot
   testLifecycle
   testPlcsim
   IO.println "All s7commplus-lean tests passed."
