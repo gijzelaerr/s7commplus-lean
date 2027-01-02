@@ -87613,6 +87613,2636 @@
    }
   },
   {
+   "id": "legacyoms-000",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-0",
+   "kind": "legacyoms",
+   "input_hex": "",
+   "expected": {
+    "status": "accept",
+    "result": "-",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-2",
+   "kind": "legacyoms",
+   "input_hex": "0017",
+   "expected": {
+    "status": "accept",
+    "result": "0017",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-4",
+   "kind": "legacyoms",
+   "input_hex": "00170000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-6",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-8",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c000482",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c0004824082",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004824082",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-25",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-27",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b3645",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b3645",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-29",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b36455337",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b36455337",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-31",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-34",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-36",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d3031",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d3031",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-38",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-40",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-42",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d5650",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d5650",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-44",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-46",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-48",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b5632",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b5632",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-truncated-50",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e390000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e390000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "0017007b00013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "0017007b00013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-03",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c9143203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c9143203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823b00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823b00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313537302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313537302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f002e1b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f002e1b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322ec63900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322ec63900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f001568313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f001568313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c000482c0823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482c0823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701bd823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540bd823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b5632f92e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b5632f92e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d5697504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d5697504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c0004824082ec00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004824082ec00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000487",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000487",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c0004a28240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004a28240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170006013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170006013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240823f00151b313b364553372053494d2d30313530302d56504c43203b56322e",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-000-mutated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823c00048240829200151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240829200151b313b364553372053494d2d30313530302d56504c43203b56322e3900",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-1",
+   "kind": "legacyoms",
+   "input_hex": "00",
+   "expected": {
+    "status": "accept",
+    "result": "00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-3",
+   "kind": "legacyoms",
+   "input_hex": "001700",
+   "expected": {
+    "status": "accept",
+    "result": "001700",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-5",
+   "kind": "legacyoms",
+   "input_hex": "0017000001",
+   "expected": {
+    "status": "accept",
+    "result": "0017000001",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-7",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-9",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000485",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000485",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004854082",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004854082",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c000482",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-truncated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c00048240",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00048240",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c000482400000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482400000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c0004824000ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004824000ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "0e00170000013a823b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "0e00170000013a823b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c0004824400",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c0004824400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000485409c823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000485409c823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "0017ce0000013a823b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "0017ce0000013a823b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b2b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b2b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540803c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540803c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004854074823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004854074823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000011a823b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000011a823b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82743b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82743b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c000482a600",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482a600",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82ff00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82ff00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c000482403c",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c000482403c",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a863b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a863b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540824f0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540824f0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a713b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a713b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823bbd00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823bbd00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "00130000013a823b00048540823c0004824000",
+   "expected": {
+    "status": "accept",
+    "result": "00130000013a823b00048540823c0004824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-001-mutated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048540823c00040b4000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823c00040b4000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-truncated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000483",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000483",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048300",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048300",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000483000000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000483000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004830000ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004830000ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "0017000001ee823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "0017000001ee823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-03",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000483003300",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000483003300",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00173d00013a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00173d00013a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170008013a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170008013a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000483008100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000483008100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "0017000001043a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "0017000001043a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-09",
+   "kind": "legacyoms",
+   "input_hex": "00170000013e823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013e823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "0042170000013a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "0042170000013a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b000483008200",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b000483008200",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-14",
+   "kind": "legacyoms",
+   "input_hex": "001700003b013a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "001700003b013a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a543b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a543b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82bb0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82bb0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000093a823b0004830000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000093a823b0004830000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-002-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004830001",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004830001",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-9",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b31",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b31",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b36",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b36",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-24",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d3031",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d3031",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-26",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-29",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-31",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-33",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c4320",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c4320",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-36",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b5632",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b5632",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-38",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-41",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39824000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39824000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-43",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-45",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabb",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabb",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-48",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-50",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-53",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004870182",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004854082",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-55",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-truncated-57",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b000487018241000405",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b000485408241000405",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004870182410004050000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b0004854082410004050000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d5650cc43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d5650cc43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b317b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b317b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aab3cc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aab3cc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-03",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b113b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b113b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d9e2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d9e2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-05",
+   "kind": "legacyoms",
+   "input_hex": "00170000013ad1823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013ad1823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43223b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43223b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001c03aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001c03aabbcc823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b36e54553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b36e54553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-09",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d303135e2302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d303135e2302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b78048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b78048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701820100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540820100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f35151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f35151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39824000149faabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e39824000149faabbcc823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048741824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b36455337205349cd2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b36455337205349cd2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e399240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e399240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcca0823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcca0823b00048701824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-20",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048701824161040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00048540824161040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203356322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203356322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00047a01824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203b56322e398240001403aabbcc823b00047a01824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-003-mutated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203bd6322e398240001403aabbcc823b00048701824100040500",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823f00151b313b364553372053494d2d30313530302d56504c43203bd6322e398240001403aabbcc823b00048540824100040500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0004870182",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0004854082",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b000487",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b000487",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-truncated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b00048701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b00048701",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b000487010000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b000487010000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b0004870100ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004870100ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00698701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00698701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "00170004013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170004013a823b00048540823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b0004870129",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004870129",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00170100013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170100013a823b00048540823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-05",
+   "kind": "legacyoms",
+   "input_hex": "00170000a7013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000a7013a823b00048701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701a23b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540a23b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823a00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823a00048701823b0004854000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-09",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b0072870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0072870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "001700c500013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "001700c500013a823b00048701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823bee00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823bee00048701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048700823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00588701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00588701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b002f870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b002f870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048709823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-20",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a822f00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a822f00048701823b0004854000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00ca0000013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00ca0000013a823b00048701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "0017fa0000013a823b00048701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "0017fa0000013a823b00048701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-004-mutated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00048701823b002d870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00048540823b002d870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-9",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b10",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b10",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b100401",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b100401",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b10040187",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b10040187",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b100401870182",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b100401870182",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b000487",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b000487",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-truncated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b00048701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b00048701",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b000487010000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b000487010000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b0004870100ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b0004870100ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82a53b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82a53b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b00041c870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b00041c870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00170000013ae23b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013ae23b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-03",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82003b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82003b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b000487017200",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b000487017200",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b100401a601823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b100401a601823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "001700b9013a823b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "001700b9013a823b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-09",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b0004070100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b0004070100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823bc71004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823bc71004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00c9170000013a823b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00c9170000013a823b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b000487011f",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b000487011f",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1004018701823b0004870300",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1004018701823b0004870300",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "0026170000013a823b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "0026170000013a823b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b871004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b871004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-20",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b100401877c823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b100401877c823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b100401bc8701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b100401bc8701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "0017008f013a823b1004018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "0017008f013a823b1004018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-005-mutated-23",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b1034018701823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b1034018701823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0015",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0015",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b001501",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b001501",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b0015018782",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b0015018782",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b000487",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b000487",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-truncated-18",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b00048701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b00048701",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b000487010000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b000487010000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004870100ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004870100ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "00170400013a823b00150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170400013a823b00150187823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b000487b600",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b000487b600",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-05",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b000487019800",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b000487019800",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004870108",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004870108",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "0017000037013a823b00150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "0017000037013a823b00150187823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b001501878a3b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b001501878a3b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b009904870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b009904870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187822c3b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187822c3b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004070100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004070100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b00a604870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b00a604870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013ac23b00150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013ac23b00150187823b0004854000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187833b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187833b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187823b0004871100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187823b0004871100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "0017000001d0823b00150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "0017000001d0823b00150187823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b40150187823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b40150187823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-006-mutated-22",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a823b00150187863b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a823b00150187863b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-8",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-9",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a824100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a824100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-10",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82410002",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82410002",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-11",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a824100020782",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a824100020782",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-13",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-14",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-15",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b0004",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b0004",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b000487",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b000487",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-truncated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b00048701",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b00048701",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-extended-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b000487010000",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b000487010000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-extended-ff",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b0004870100ff",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b0004870100ff",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-00",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b000444870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b000444870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-01",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a824100920207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a824100920207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-02",
+   "kind": "legacyoms",
+   "input_hex": "00176700013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00176700013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-03",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b000404870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b000404870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-04",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b000487014b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b000487014b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-05",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000007823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000007823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-06",
+   "kind": "legacyoms",
+   "input_hex": "00170028013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170028013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-07",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a82410002078a3b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a82410002078a3b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-08",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823ba004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823ba004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-09",
+   "kind": "legacyoms",
+   "input_hex": "00170000018a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000018a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-11",
+   "kind": "legacyoms",
+   "input_hex": "f8170000013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "f8170000013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-12",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b0004876b00",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b0004876b00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-15",
+   "kind": "legacyoms",
+   "input_hex": "10170000013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "10170000013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-16",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b007004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b007004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-17",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241560207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241560207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-18",
+   "kind": "legacyoms",
+   "input_hex": "22170000013a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "22170000013a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-19",
+   "kind": "legacyoms",
+   "input_hex": "00170000013a8241000207823b0092870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000013a8241000207823b0092870100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "legacyoms-007-mutated-21",
+   "kind": "legacyoms",
+   "input_hex": "00170000015e3a8241000207823b0004870100",
+   "expected": {
+    "status": "accept",
+    "result": "00170000015e3a8241000207823b0004870100",
+    "consumed": 0
+   }
+  },
+  {
    "id": "presets-000",
    "kind": "presets",
    "input_hex": "0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d",

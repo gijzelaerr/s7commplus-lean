@@ -61,6 +61,7 @@ the decoder read. This is the protocol of the Lean oracle,
 | `listedblocks` | the program's EXPLORE reply | `[NAME:NUMBER:RID,...]`, names in hex, as s7commplus `datablocks_from_explore()` reads it; `err` for a stream cut short; CONSUMED is always 0 |
 | `gcm24` | a 16-byte key, a 16-byte IV and a plaintext | the ciphertext and the tag in hex joined by `/`, as s7commplus `AesGcm24` gives them; CONSUMED is always 0 |
 | `plcsimecho` | a ServerSessionVersion value | the hex of the value with elements 315 to 318 rewritten, as s7commplus `_patch_plcsim_server_session_version()` gives it (`-` when empty); CONSUMED is always 0 |
+| `legacyoms` | a ServerSessionVersion value | the hex of what a SessionKey session with a password echoes: a SystemOMS (element 315) above 704 lowered to 704, as s7commplus `_downgrade_system_oms_in_session_version()` gives it (`-` when empty); CONSUMED is always 0 |
 | `plcsimblob` | 180 bytes: challenge (20), key1 (24), key2 (24), IV (16), the seed's scalar (32, big-endian) and a public key (64) | the blob and the session key in hex joined by `/`; `err` for a key off the curve or a scalar out of range; CONSUMED is always 0 |
 | `plcsimlegit` | a challenge (20), a session key (24), an IV (16), a scalar (32), a public key (64) and a UTF-8 password | the 284-byte answer in hex; `err` as for `plcsimblob`; CONSUMED is always 0 |
 | `interface` | a member limit (UInt16), a depth limit (UInt8) and a UTF-8 `<BlockInterface>` document | `[MEMBER...];SOURCE;KIND;REFERENCES`, each member `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex, absent ones `-`, references sorted and joined by `,`, as s7commplus `BlockInterface.from_xml()` reads it; `err` when it refuses; CONSUMED is always 0 |
@@ -140,3 +141,4 @@ or about any controller.
   `0x20`, which the Lean tree decoder refused; it now reads it as it does flags `0x10`. No
   earlier case changed. CONSUMED is 0 for the kinds this version adds. `findblock` also takes the
   types 4 (SFB) and 5 (SFC), and finds a system block by FB or FC when no other block matches.
+- **1.7.0 — the legacy SystemOMS echo.** Adds the kind `legacyoms`. No earlier case changed.

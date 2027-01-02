@@ -620,6 +620,34 @@ def run_blob_key_checks() -> None:
         emulator.wait(timeout=30)
 
 
+def run_high_oms_checks() -> None:
+    """An S7-1200 that reports SystemOMS 897: it accepts a password only after a session setup that
+    echoed 704 (gijzelaerr/s7commplus-python#353), and a client without one echoes 897."""
+    print("emulator sessionkey=True high-oms=True")
+    emulator = subprocess.Popen(
+        [sys.executable, str(ROOT / "integration" / "emulator.py"), "--sessionkey", "--high-oms"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert emulator.stdout is not None
+        port = int(emulator.stdout.readline())
+        for flags in (["--password", PASSWORD], []):
+            result = subprocess.run(
+                [str(CLI), "--emulator", "--test-key2", KEY2.hex(), *flags, "127.0.0.1", str(port), "read", "1", "2", "4"],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+            expect(
+                result.returncode == 0 and result.stdout.strip() == "02030405",
+                f"SystemOMS 897, {'a' if flags else 'no'} password: {result.stdout!r} {result.stderr!r}",
+            )
+    finally:
+        if emulator.stdin is not None:
+            emulator.stdin.close()
+        emulator.wait(timeout=30)
+
+
 def main() -> None:
     reconnect_checks()
     run_checks(None)
@@ -628,6 +656,7 @@ def main() -> None:
     run_checks(8, sessionkey=True)
     run_family00_checks()
     run_blob_key_checks()
+    run_high_oms_checks()
     run_plcsim_checks(None)
     run_plcsim_checks(8)
     print("integration: all checks passed")

@@ -3555,6 +3555,24 @@ def testPlcsim : IO Unit := do
     "0017" ++ "0000013a" ++ "823b" ++ "0004" ++ "8400" ++ "823e" ++ "0015" ++ "84818240" ++ "00")
     "the echo's elements 315 and 318: the values replaced, flags and datatype kept"
 
+/-- The echo of a SessionKey session with a password: a SystemOMS above 704 lowered to it. -/
+def testLegacyOms : IO Unit := do
+  let header := "0017" ++ "0000013a"
+  -- SystemOMS 897 (`87 01`) as a CPU 1214C FW V4.7 reports it, the device string and ProjectOMS 897.
+  let after := "823f" ++ "0015" ++ "03" ++ "613b62" ++ "823c" ++ "0004" ++ "8701" ++ "00"
+  let reported := hexBytes (header ++ "823b" ++ "0004" ++ "8701" ++ after)
+  let legacy := header ++ "823b" ++ "0004" ++ "8540" ++ after
+  check (toHex (legacySystemOmsEcho reported) == legacy) "SystemOMS 897 is echoed as 704, all else kept"
+  for value in ["8540", "8300", "00"] do
+    let raw := hexBytes (header ++ "823b" ++ "0004" ++ value ++ after)
+    check (legacySystemOmsEcho raw == raw) s!"SystemOMS {value} is echoed as it is"
+  for (raw, what) in [(header ++ after, "no SystemOMS"), (header ++ "823b" ++ "1004" ++ "01" ++ "8701" ++ after, "an array"),
+      (header ++ "823b" ++ "0015" ++ "02" ++ "6162" ++ after, "a string"), ("0004" ++ "8701", "a bare UDInt")] do
+    check (legacySystemOmsEcho (hexBytes raw) == hexBytes raw) s!"{what} is echoed as it is"
+  check (sessionKeyEcho .s71200 true reported == hexBytes legacy) "lowered with a password"
+  check (sessionKeyEcho .s71200 false reported == reported) "echoed as it is without a password"
+  check (sessionKeyEcho .plcsim true reported == Plcsim.patchServerSessionVersion reported) "PLCSIM keeps its own echo"
+
 def testLifecycle : IO Unit := do
   let c : Lifecycle.DropContext := ⟨true, true, false, none⟩
   check (Lifecycle.recover c == .rebuild) "first drop rebuilds"
@@ -3923,4 +3941,5 @@ def main : IO Unit := do
   testSnapshot
   testLifecycle
   testPlcsim
+  testLegacyOms
   IO.println "All s7commplus-lean tests passed."

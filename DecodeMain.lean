@@ -183,6 +183,9 @@ in the Python reference's representation:
   (`ExploreTags.dataBlocks`, s7commplus `datablocks_from_explore`); CONSUMED is always 0 for all four.
 - `gcm24`: not a decoder but the encryption check of `Plcsim.Gcm24.encrypt`: a 16-byte key, a
   16-byte IV and the plaintext, as `CIPHER/TAG` in hex (s7commplus `AesGcm24`); CONSUMED is always 0.
+- `legacyoms`: a ServerSessionVersion struct value, as the hex of what a SessionKey session with
+  a password echoes (`-` when empty): a SystemOMS (element 315) above 704 lowered to 704
+  (`legacySystemOmsEcho`, s7commplus `_downgrade_system_oms_in_session_version`); CONSUMED is always 0.
 - `plcsimecho`: a ServerSessionVersion struct value, as the hex of what a PLCSIM session
   echoes (`-` when empty): elements 315 to 318 set to the S7-1500's values (`Plcsim.patchServerSessionVersion`,
   s7commplus `_patch_plcsim_server_session_version`); CONSUMED is always 0.
@@ -1254,6 +1257,9 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "plcsimecho" =>
       let patched := Plcsim.patchServerSessionVersion data
       pure (if patched.isEmpty then "-" else toHex patched, 0)
+    | "legacyoms" =>
+      let echo := legacySystemOmsEcho data
+      pure (if echo.isEmpty then "-" else toHex echo, 0)
     | "plcsimblob" => do
       if data.size ≠ 20 + 24 + 24 + 16 + 32 + 64 then throw (.invalidField 0 "sizes")
       let some (blob, sessionKey) := Plcsim.plcsimBlob (data.extract 116 180) (data.extract 0 20)
