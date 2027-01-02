@@ -631,12 +631,12 @@ def snapshotLines (b : Snapshot.DataBlock) : List String :=
 
 def traceLine (t : Traces.Trace) : String :=
   row [showCode t.objectId.toUInt64, t.name, orDash (t.enabled.map yesNo), orDash (t.permanent.map yesNo),
-    orDash (t.created.map (toString ·.toNat)), orDash (t.bufferSize.map toString), yesNo (Traces.completed t.result),
+    orDash (t.created.map toString), orDash (t.bufferSize.map toString), yesNo (Traces.completed t.result),
     bytesText t.request, bytesText t.trigger, bytesText t.interpretation, bytesText t.samples]
 
 def measurementLine (t : Traces.Measurement) : String :=
-  row [showCode t.objectId.toUInt64, t.name, orDash (t.activated.map (toString ·.toNat)),
-    orDash (t.saved.map (toString ·.toNat)), orDash (t.sequenceNumber.map toString), orDash (t.bufferSize.map toString),
+  row [showCode t.objectId.toUInt64, t.name, orDash (t.activated.map toString),
+    orDash (t.saved.map toString), orDash (t.sequenceNumber.map toString), orDash (t.bufferSize.map toString),
     bytesText t.request, bytesText t.trigger, bytesText t.interpretation, bytesText t.samples]
 
 /-- An active alarm: its id, state and class, then each text with its values and text lists filled in. -/

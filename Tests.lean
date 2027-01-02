@@ -3563,7 +3563,10 @@ def testLegacyOms : IO Unit := do
   let reported := hexBytes (header ++ "823b" ++ "0004" ++ "8701" ++ after)
   let legacy := header ++ "823b" ++ "0004" ++ "8540" ++ after
   check (toHex (legacySystemOmsEcho reported) == legacy) "SystemOMS 897 is echoed as 704, all else kept"
-  for value in ["8540", "8300", "00"] do
+  -- 768, as FW V4.5 and V4.6 report it, is above 704 too.
+  check (toHex (legacySystemOmsEcho (hexBytes (header ++ "823b" ++ "0004" ++ "8600" ++ after))) == legacy)
+    "SystemOMS 768 is echoed as 704"
+  for value in ["8540", "8400", "00"] do
     let raw := hexBytes (header ++ "823b" ++ "0004" ++ value ++ after)
     check (legacySystemOmsEcho raw == raw) s!"SystemOMS {value} is echoed as it is"
   for (raw, what) in [(header ++ after, "no SystemOMS"), (header ++ "823b" ++ "1004" ++ "01" ++ "8701" ++ after, "an array"),

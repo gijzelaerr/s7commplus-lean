@@ -8,7 +8,9 @@ A controller reports its SystemOMS version in element 315 of the ServerSessionVe
 1214C on FW V4.7 reports 897 and then refuses the SessionKey legitimation answer to a
 password, asking for the exchange that is otherwise used over TLS. When the session setup
 echoes the SystemOMS an older engineering tool sends, 704, it accepts that answer
-(gijzelaerr/s7commplus-python#353, seen on that one CPU and not tried by this project).
+(gijzelaerr/s7commplus-python#353). Its reporter measured one CPU 1214C: FW V4.2 to V4.6 report 512 to
+768 (V4.4 reports 704 itself) and accept that answer, and the CPU accepts it for an echo up to 831 and
+refuses it from 832 on. This project has not tried it on a controller.
 
 `legacySystemOmsEcho` is s7commplus's `_downgrade_system_oms_in_session_version`; the client
 uses it only when it has a password (`sessionKeyEcho`). `integration/fuzz.py` compares the two

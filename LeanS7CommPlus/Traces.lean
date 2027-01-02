@@ -53,7 +53,7 @@ structure Trace where
   /-- Whether it stays when the connection that made it ends. -/
   permanent : Option Bool
   /-- Nanoseconds since 1970 UTC. -/
-  created : Option UInt64
+  created : Option Int
   bufferSize : Option Int
   request : ByteArray
   trigger : ByteArray
@@ -66,8 +66,8 @@ structure Trace where
 structure Measurement where
   objectId : UInt32
   name : String
-  activated : Option UInt64
-  saved : Option UInt64
+  activated : Option Int
+  saved : Option Int
   sequenceNumber : Option Int
   bufferSize : Option Int
   request : ByteArray
@@ -105,17 +105,15 @@ def boolOf (object : AlarmClasses.Object) (id : UInt32) : Option Bool :=
   | some (.scalar (.bool raw)) => some (raw ≠ 0)
   | _ => none
 
-/-- A Timestamp; a zero is no time. -/
-def timeOf (object : AlarmClasses.Object) (id : UInt32) : Option UInt64 :=
-  match valueOf object id with
-  | some (.scalar (.timestamp time)) => if time = 0 then none else some time
-  | _ => none
-
 def integerOf (object : AlarmClasses.Object) (id : UInt32) : Option Int :=
   match valueOf object id with
   | some (.scalar (.bool _)) => none
   | some value => pythonInt value
   | none => none
+
+/-- A time in nanoseconds since 1970, of any integer type as s7commplus takes it; a zero is no time. -/
+def timeOf (object : AlarmClasses.Object) (id : UInt32) : Option Int :=
+  (integerOf object id).filter (· ≠ 0)
 
 def traceOf (object : AlarmClasses.Object) : Trace :=
   { objectId := object.relationId, name := nameOf object

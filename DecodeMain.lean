@@ -446,7 +446,7 @@ def snapshotValueText (data : ByteArray) : Except DecodeError String := do
   | _ => throw (.invalidField 0 "what")
 
 /-- Microseconds, as far as s7commplus's times go. -/
-def microseconds (time : Option UInt64) : String := orDash (time.map (·.toNat / 1000))
+def microseconds (time : Option Int) : String := orDash (time.map (· / 1000))
 
 def traceText (t : Traces.Trace) : String :=
   "/".intercalate [toString t.objectId.toNat, strHex t.name, bitText t.enabled, bitText t.permanent, microseconds t.created,
