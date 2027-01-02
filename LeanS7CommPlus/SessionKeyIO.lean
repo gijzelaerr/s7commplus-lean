@@ -162,10 +162,10 @@ theorem openSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dra
       publicKey? fingerprint = some publicKey ∧
       draws.blob family publicKey challenge t = .ok (blob, sessionKey) t₀ ∧
       answer.isSome = password.isSome ∧
-      client.prepare (.setupSessionKey (sessionKeyEcho family reply.serverSessionVersion)
+      client.prepare (.setupSessionKey (sessionKeyEcho family password.isSome reply.serverSessionVersion)
         (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply)) = some (setupFrame, rest) ∧
       (∃ frames : List ByteArray, t'.sent = (t.sent.push setupFrame) ++ frames.toArray) ∧
-      SentRequests t t' (sessionKeyRequests family (sessionKeyEcho family reply.serverSessionVersion)
+      SentRequests t t' (sessionKeyRequests family (sessionKeyEcho family password.isSome reply.serverSessionVersion)
         (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply) answer) := by
   unfold Client.openSessionKeyW at h
   obtain ⟨⟨family, keyId⟩, hp⟩ : ∃ parsed, parseFingerprint fingerprint = some parsed := by
@@ -183,7 +183,7 @@ theorem openSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dra
     setupSessionKey_ok hd hsetup
   obtain ⟨c₂, t₂, hact, h⟩ := bind_ok h
   have sAct := activate_ok hact
-  have sSetup : SentRequests t t₁ [.setupSessionKey (sessionKeyEcho family reply.serverSessionVersion)
+  have sSetup : SentRequests t t₁ [.setupSessionKey (sessionKeyEcho family password.isSome reply.serverSessionVersion)
       (SecurityKey.ofKeys family publicKey sessionKey blob).encode (setupQualifierForm reply)] :=
     ⟨[setupFrame], by simp [hsent], .cons ⟨client, rest, hprep⟩ .nil⟩
   have finish : ∀ (answer : Option ByteArray) (t₃ : Trace), answer.isSome = password.isSome →
@@ -196,10 +196,10 @@ theorem openSessionKey_ok {draws : SessionKeyDraws TraceM} (hd : DrawsSilent dra
         publicKey? fingerprint = some publicKey' ∧
         draws.blob family' publicKey' challenge t = .ok (blob', sessionKey') t₀' ∧
         answer'.isSome = password.isSome ∧
-        client.prepare (.setupSessionKey (sessionKeyEcho family' reply.serverSessionVersion)
+        client.prepare (.setupSessionKey (sessionKeyEcho family' password.isSome reply.serverSessionVersion)
           (SecurityKey.ofKeys family' publicKey' sessionKey' blob').encode (setupQualifierForm reply)) = some (setupFrame', rest') ∧
         (∃ frames : List ByteArray, t'.sent = (t.sent.push setupFrame') ++ frames.toArray) ∧
-        SentRequests t t' (sessionKeyRequests family' (sessionKeyEcho family' reply.serverSessionVersion)
+        SentRequests t t' (sessionKeyRequests family' (sessionKeyEcho family' password.isSome reply.serverSessionVersion)
           (SecurityKey.ofKeys family' publicKey' sessionKey' blob').encode (setupQualifierForm reply) answer') := by
     intro answer t₃ hanswer sLeg sProt
     refine ⟨family, keyId, publicKey, blob, sessionKey, t₀, answer, setupFrame, rest, hp, hk, hb, hanswer,

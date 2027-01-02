@@ -944,6 +944,15 @@ that order, and no other frame. The theorems hold for any draws, so also for a c
 whose blob key signs (`blobKeySigns`), where the session key is key2 and the setup ends with the
 V2 object qualifier (`setupQualifierForm`).
 
+With a password, a controller other than PLCSIM gets a SystemOMS above 704 echoed as 704
+(`sessionKeyEcho`, `legacySystemOmsEcho` in [LegacyOms](../LeanS7CommPlus/LegacyOms.lean), fuzz kind
+`legacyoms`): a CPU 1214C on FW V4.7 refuses the legitimation otherwise, as
+gijzelaerr/s7commplus-python#353 reports; this project has not tried it on a controller.
+`legacySystemOmsEcho_spec`: the echo is the controller's value, or that value with only the
+bytes of its first SystemOMS replaced. `legacySystemOmsEcho_udint`: on a struct that starts with a
+SystemOMS, the echo holds the smaller of it and 704 and keeps whatever follows.
+`legacySystemOmsEcho_absent`: without one, nothing changes.
+
 ### Subscriptions, alarms and operating-state changes
 
 The plain client's subscription and alarm operations are written over any `Wire`

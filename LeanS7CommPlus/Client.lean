@@ -19,6 +19,7 @@ import LeanS7CommPlus.Notification
 import LeanS7CommPlus.SubscriptionRegistry
 import LeanS7CommPlus.SubscriptionGroups
 import LeanS7CommPlus.Plcsim
+import LeanS7CommPlus.LegacyOms
 import LeanS7CommPlus.Alarms
 import LeanS7CommPlus.Traces
 import LeanS7CommPlus.Alarm
@@ -675,9 +676,13 @@ def legitimationAccepted (reply : ByteArray) : Except String Unit :=
   else .ok ()
 
 /-- The ServerSessionVersion a SessionKey setup echoes: PLCSIM refuses the legitimation
-    unless the echo carries the S7-1500's elements 315-318. -/
-def sessionKeyEcho (family : KeyFamily) (serverSessionVersion : ByteArray) : ByteArray :=
-  if family = .plcsim then Plcsim.patchServerSessionVersion serverSessionVersion else serverSessionVersion
+    unless the echo carries the S7-1500's elements 315-318. Any other controller that will be
+    given a password gets a legacy SystemOMS, so that newer firmware accepts the SessionKey
+    legitimation (`legacySystemOmsEcho`); without a password its own value is echoed. -/
+def sessionKeyEcho (family : KeyFamily) (legitimates : Bool) (serverSessionVersion : ByteArray) : ByteArray :=
+  if family = .plcsim then Plcsim.patchServerSessionVersion serverSessionVersion
+  else if legitimates then legacySystemOmsEcho serverSessionVersion
+  else serverSessionVersion
 
 section Wire
 variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
@@ -718,7 +723,7 @@ def Client.openSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client :
   let some publicKey := publicKey? fingerprint
     | failW s!"no bundled public key for {fingerprint}"
   let (client, sessionKey) ← client.setupSessionKeyW wire draws family publicKey challenge
-    (sessionKeyEcho family reply.serverSessionVersion) (setupQualifierForm reply)
+    (sessionKeyEcho family password.isSome reply.serverSessionVersion) (setupQualifierForm reply)
   let client ← client.activateW wire family
   let client := { client with
     keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }

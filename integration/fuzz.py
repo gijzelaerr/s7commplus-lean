@@ -195,6 +195,7 @@ PYTHON = {
     "gcm24": lambda data, offset: (gcm24(data), 0),
     "plcsimblob": lambda data, offset: (plcsim_blob(data), 0),
     "plcsimecho": lambda data, offset: (__import__("s7commplus._handshake", fromlist=["x"])._patch_plcsim_server_session_version(data).hex() or "-", 0),
+    "legacyoms": lambda data, offset: (__import__("s7commplus._handshake", fromlist=["x"])._downgrade_system_oms_in_session_version(data).hex() or "-", 0),
     "plcsimlegit": lambda data, offset: (plcsim_legitimation(data), 0),
     "interface": lambda data, offset: (block_interface(data), 0),
     "resolve": lambda data, offset: (resolve_comments(data), 0),
@@ -2757,6 +2758,12 @@ def seeds() -> list[tuple[str, bytes]]:
     ]
     for order in ([0, 1, 2, 3, 4], [4, 0, 1, 5, 2, 3], [0, 6, 1, 2, 3], [3, 2, 1, 0]):
         out.append(("plcsimecho", bytes.fromhex("0017" + "0000013a" + "".join(elements[i] for i in order) + "00")))
+    # SystemOMS (element 315) above, at and below the legacy 704, after other elements, twice, as an
+    # array and as a string.
+    system = ["823b0004" + "8701", "823b0004" + "8540", "823b0004" + "8300", "823b1004" + "018701", "823b0015" + "0187"]
+    for order in ([system[0], elements[1], elements[4]], [system[1], elements[1]], [system[2]], [elements[4], elements[5], system[0], "82410004" + "05"],
+                  [system[0], system[0]], [system[3], system[0]], [system[4], system[0]], [elements[6], system[0]]):
+        out.append(("legacyoms", bytes.fromhex("0017" + "0000013a" + "".join(order) + "00")))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
