@@ -168,6 +168,11 @@ instance : PlcSession TlsClient where
     client.over fun wire session => session.stepW wire (.getVariableOf objectId address)
   setVariable := fun client objectId address value =>
     client.over fun wire session => session.stepW wire (.setVariableOf objectId address value)
+  request := fun client request => client.over fun wire session => session.requestW wire request
+  createWatch := fun client job => client.over fun wire session => session.createWatchW wire job
+  receiveWatchResult := fun client watch => client.over fun wire session => session.receiveWatchResultW wire watch
+  deleteWatch := fun client watch => client.after fun wire session => session.deleteWatchW wire watch
+  sessionObject := fun client => client.client.session.sessionId
   subscribe := fun client items options => client.subscribe items options
   receiveNotification := fun client id =>
     client.over fun wire session => session.receiveNotificationW wire id maxNotificationRounds

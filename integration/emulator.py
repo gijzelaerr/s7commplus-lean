@@ -15,6 +15,7 @@ usage: emulator.py [--sessionkey [--family00 | --blob-key-signs]] [MAX_RESPONSE_
 
 import sys
 
+from s7commplus import StoredTrace
 from s7commplus.protocol import Ids
 from s7commplus.server import S7CommPlusServer
 from sessionkey_emulator import FAMILY_00_FINGERPRINT, FINGERPRINT, PLCSIM_FINGERPRINT, make_server
@@ -124,7 +125,11 @@ def main() -> None:
     db7.titles = {1033: "Recipe data", 1031: "Rezeptdaten"}
     db7.comments = {1033: "Set by the HMI"}
     db7.ident_es = None
+    server.stored_traces[0x71000002] = StoredTrace(
+        0x71000002, "Motor", None, None, 3, 1000, b"req", b"trg", b"int", b"res", b"samples"
+    )
     server.refused_reads = {4065}  # Ids.IM3_DATA
+    server._next_session_id = 0x3C0  # the 49th session would else have the id of the PROFINET interface
     add_comments(server)
     server.start(port=0)  # the OS picks a free port; reserving one first races on macOS
     print(server.port, flush=True)

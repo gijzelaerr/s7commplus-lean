@@ -57,8 +57,9 @@ jobs:
       # S7-1500's from gijzelaerr/s7commplus-python#292; its clients read keyed GetVarSubstreamed
       # replies return value first from #293, and it serves subscriptions, with keyed
       # CreateObject replies carrying the IntegrityId after the body, from #294. Pinned to a
-      # release, whose value codec (`s7commplus.values`) the fuzzer checks too.
-      - run: python -m pip install "s7commplus==0.11.0"
+      # commit with the text lists, trace jobs and block watches of #364 and #365, which no release
+      # has yet; the fuzzer checks its value codec (`s7commplus.values`) too.
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@052deb7e81319e39162226eed99d763063e4dacb"
       - name: Lean client against the Python emulator
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
@@ -92,7 +93,7 @@ jobs:
       # The emulator ends its TLS read and write replies with four zero bytes, as a real PLC
       # does, from gijzelaerr/s7commplus-python#284, and sends a real PLC's reply
       # IntegrityIds from gijzelaerr/s7commplus-python#288; pinned like the job above.
-      - run: python -m pip install "s7commplus==0.11.0" cryptography
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@052deb7e81319e39162226eed99d763063e4dacb" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
@@ -116,7 +117,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install "s7commplus==0.11.0"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@052deb7e81319e39162226eed99d763063e4dacb"
       # Trace validation: random runs of s7commplus's SubscriptionRegistry checked against Resubscribe.tla.
       - name: Trace validation
         run: python tla/trace/resubscribe.py "$RUNNER_TEMP/tla2tools.jar" 40 60

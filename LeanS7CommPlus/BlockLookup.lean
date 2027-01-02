@@ -18,6 +18,8 @@ inductive BlockType where
   | fb
   | fc
   | ob
+  | sfb
+  | sfc
   deriving DecidableEq, Repr
 
 def BlockType.name : BlockType → String
@@ -25,16 +27,28 @@ def BlockType.name : BlockType → String
   | .fb => "FB"
   | .fc => "FC"
   | .ob => "OB"
+  | .sfb => "SFB"
+  | .sfc => "SFC"
 
-/-- The first program object of a type with a name or number (`_block_rid`). A code block's
-    relation id does not follow from its number: FBs were seen in more than one area. -/
+/-- The type of the system blocks that TIA Portal may show under this type: some system FBs, such as
+    Program_Alarm, are shown as FBs. -/
+def BlockType.system : BlockType → Option BlockType
+  | .fb => some .sfb
+  | .fc => some .sfc
+  | _ => none
+
+/-- Whether an object is a block of this type with this name or number. -/
+def ProgramObject.isNamed (object : ProgramObject) (type : BlockType) (block : BlockName) : Bool :=
+  blockTypeOf object.classId object.relationId == some type.name &&
+    match block with
+    | .name name => object.name == name
+    | .number number => object.number == some number
+
+/-- The first program object of a type with a name or number (`_block_rid`); an FB or FC that no
+    object is may be a system block. A code block's relation id does not follow from its number: FBs
+    were seen in more than one area. -/
 def findObject (type : BlockType) (block : BlockName) (objects : List ProgramObject) : Except String UInt32 :=
-  let named (object : ProgramObject) : Bool :=
-    blockTypeOf object.classId == some type.name &&
-      match block with
-      | .name name => object.name == name
-      | .number number => object.number == some number
-  match objects.find? named with
+  match (objects.find? (·.isNamed type block)).or (type.system.bind fun system => objects.find? (·.isNamed system block)) with
   | some object => .ok object.relationId
   | none => match block with
     | .name name => .error s!"No {type.name} named {name}"

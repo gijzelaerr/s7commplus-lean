@@ -235,6 +235,8 @@ structure Place where
   optimized : Nat := 0
   standard : Nat := 0
   dimensions : List (Int × Nat) := []
+  /-- The flags of the block's own member on the path (`_Cursor.declaration`). -/
+  declared : Option (UInt16 × UInt8) := none
 
 /-- A data block or process area: its name, access area and type-info id. -/
 abbrev Root := String × UInt32 × UInt32
@@ -249,7 +251,8 @@ def Place.member (place : Place) (element : VartypeElement) (name : String) : Pl
     name := place.name ++ "." ++ name
     lids := place.lids ++ [element.lid]
     optimized := place.optimized + element.offsets.optimized
-    standard := place.standard + element.offsets.standard }
+    standard := place.standard + element.offsets.standard
+    declared := place.declared.or (some (element.attributeFlags, element.bitOffsetFlags)) }
 
 /-- The bytes from the start of an array to element `position`, in optimized and in standard
     access. In standard access an element of a struct array takes its type's size
@@ -288,7 +291,8 @@ def Place.children (types : List TypeObject) (place : Place) : List Place :=
 
 /-- A readable tag (`VarInfo`): its name, access area and LIDs, software datatype, address in
     optimized and in standard access as byte and bit, symbol CRC, the dimensions of the arrays
-    it is an element of, and the declared length of a STRING. -/
+    it is an element of, the declared length of a STRING, and the attribute and bit-offset flags of
+    the block's own member that holds it, which say what the block editor shows (`Tag.retain`). -/
 structure Tag where
   name : String
   area : UInt32
@@ -301,7 +305,46 @@ structure Tag where
   symbolCrc : UInt32
   dimensions : List (Int × Nat)
   stringLength : Nat
+  attributeFlags : UInt16 := 0
+  declarationFlags : UInt8 := 0
   deriving DecidableEq, Repr
+
+/-! What TIA Portal's block editor says about a tag (s7commplus `DeclaredAttributes`): the flags are
+those of the declaration in the block, also for a tag inside a struct or an array. Seen on a CPU 1211C
+FW V4.7, a CPU 1511-1 PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V4.1.6 (python #357). -/
+
+/-- Kept through a power cycle ("Retain"). -/
+def Tag.retain (tag : Tag) : Bool := tag.declarationFlags &&& 0x80 != 0
+
+/-- "Accessible from HMI/OPC UA/Web API". -/
+def Tag.accessible (tag : Tag) : Bool := tag.attributeFlags &&& 0x200 != 0
+
+/-- "Writable from HMI/OPC UA/Web API": accessible and not read-only. -/
+def Tag.writable (tag : Tag) : Bool := tag.attributeFlags &&& 0x600 == 0x200
+
+/-- "Visible in HMI engineering": accessible and visible. -/
+def Tag.visible (tag : Tag) : Bool := tag.attributeFlags &&& 0xA00 == 0xA00
+
+/-- The block editor greys out the other two boxes of a tag that is not accessible. -/
+theorem Tag.accessible_of_writable (tag : Tag) (h : tag.writable = true) : tag.accessible = true := by
+  unfold Tag.writable at h
+  unfold Tag.accessible
+  simp only [beq_iff_eq, bne_iff_ne, ne_eq] at h ⊢
+  intro hz
+  have hm : tag.attributeFlags &&& 0x600 &&& 0x200 = tag.attributeFlags &&& 0x200 := by
+    rw [UInt16.and_assoc]; rfl
+  rw [h, hz] at hm
+  exact absurd hm (by decide)
+
+theorem Tag.accessible_of_visible (tag : Tag) (h : tag.visible = true) : tag.accessible = true := by
+  unfold Tag.visible at h
+  unfold Tag.accessible
+  simp only [beq_iff_eq, bne_iff_ne, ne_eq] at h ⊢
+  intro hz
+  have hm : tag.attributeFlags &&& 0xA00 &&& 0x200 = tag.attributeFlags &&& 0x200 := by
+    rw [UInt16.and_assoc]; rfl
+  rw [h, hz] at hm
+  exact absurd hm (by decide)
 
 /-- The bit of a tag within its byte in optimized and in standard access (`_leaf_info`). A
     top-level member (selector 8) keeps both in the bit-offset flags (S7-1500, FW V2.9), a
@@ -326,7 +369,9 @@ def Place.tag (place : Place) : Option Tag :=
     { name := place.name, area := place.area, lids := place.lids, softdatatype := element.softdatatype,
       optimized := place.optimized, optimizedBit, standard := place.standard, standardBit,
       symbolCrc := element.symbolCrc, dimensions := place.dimensions,
-      stringLength := element.offsets.stringLength }
+      stringLength := element.offsets.stringLength
+      attributeFlags := (place.declared.map (·.1)).getD 0
+      declarationFlags := (place.declared.map (·.2)).getD 0 }
   (leafType place.node).map fun element =>
     tagOf element (match place.node with | .item _ position => some position | _ => none)
 

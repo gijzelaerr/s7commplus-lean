@@ -34,6 +34,7 @@ def Request.integrityTail : Request → Nat
   | .createSubscription request => (Subscription.encodeSubscriptionRequest request).size - request.requestSet.size
   | .createAlarmSubscription s => (encodeAlarmSubscription s).size - 11
   | .exploreAlarms => 5
+  | .createIn _ object => object.size
   | _ => 4
 
 /-- The session key, the IntegrityId counters and the PLC's key family of a keyed session. -/
@@ -172,10 +173,15 @@ inductive PeerProfile where
       ids, the id and four zero bytes (s7commplus#294). On family 01 the SetVariable,
       GetVarSubstreamed and CreateObject rows are the controller's
       (`responseIntegrity_emulator_s71200`). Other replies lead with the id. In 0.3.0
-      (probed 2026-11-11) every write reply led with it. -/
+      (probed 2026-11-11) every write reply led with it.
+
+    A SetVarSubstreamed reply, to a legitimation answer or a part of a data block, starts with
+    the return value on both: the legitimation replies of a CPU 1211C FW V4.5.2 are
+    `00 03 00000000`, and s7commplus reads them so for every key family. -/
 def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt16) :
     ResponseIntegrity :=
-  match peer with
+  if function = FunctionCode.setVarSubstreamed then .afterBody
+  else match peer with
   | .emulator =>
     if function = FunctionCode.getMultiVariables then
       if family = .s71500 then .trailing 4 else .trailing 0
@@ -268,7 +274,8 @@ def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt3
   if family = .plcsim then none
   else
     match request with
-    | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .getVariableOf .. | .renewSessionKey _ =>
+    | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .getVariableOf .. | .renewSessionKey _
+    | .readVariables .. | .readPath .. =>
       some (requestId + sequence.toUInt32)
     | .activate => some (sequence.toUInt32 + sequence.toUInt32)
     | .getVarSubstreamedV1 _ => if family = .s71200 then some (1 + sequence.toUInt32) else none
@@ -299,11 +306,10 @@ def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UIn
     CreateObject reply (a subscription) with the id and four zero bytes (s7commplus#294).
     Every other reply leads with it. Its values follow `replyIntegrityId`.
 
-    This differs from `responseIntegrity .emulator` for the legitimation reply, and for
-    GetVarSubstreamed with a key of family 03, which that table reads as leading: it says
-    where the body decoders start, and those replies start with a return value of 0, which
-    reads as a leading id. Their id's value is at the end, which is what this table
-    gives. -/
+    This differs from `responseIntegrity .emulator` for GetVarSubstreamed with a key of family
+    03, which that table reads as leading: it says where the body decoders start, and those
+    replies start with a return value of 0, which reads as a leading id. Their id's value is at
+    the end, which is what this table gives. -/
 def emulatorReplyIdFill (family : KeyFamily) (function : UInt16) : Option Nat :=
   if family = .s71500 ∧
       (function = FunctionCode.getMultiVariables ∨ function = FunctionCode.setMultiVariables ∨

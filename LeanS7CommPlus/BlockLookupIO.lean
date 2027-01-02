@@ -15,23 +15,33 @@ namespace BlockLookup
 
 open LeanS7 LeanS7CommPlus.SessionKeyIO LeanS7CommPlus.ClientIO LeanS7CommPlus.OperationsIO LeanS7CommPlus.MultiIO
 
-/-- The object found is a block of the type asked for, with the name or number asked for, and no
-    object before it is. -/
+/-- What `isNamed` says of an object. -/
+theorem isNamed_iff (object : ProgramObject) (type : BlockType) (block : BlockName) :
+    object.isNamed type block = true ↔
+      blockTypeOf object.classId object.relationId = some type.name ∧
+        match block with
+        | .name name => object.name = name
+        | .number number => object.number = some number := by
+  cases block <;> simp [ProgramObject.isNamed]
+
+/-- The object found is a block of the type asked for, or a system block when no block of that type
+    is, with the name or number asked for. -/
 theorem findObject_ok {type : BlockType} {block : BlockName} {objects : List ProgramObject} {relationId : UInt32}
     (h : findObject type block objects = .ok relationId) :
-    ∃ object ∈ objects, object.relationId = relationId ∧ blockTypeOf object.classId = some type.name ∧
-      match block with
-      | .name name => object.name = name
-      | .number number => object.number = some number := by
+    ∃ object ∈ objects, object.relationId = relationId ∧
+      (object.isNamed type block = true ∨
+        (∀ other ∈ objects, other.isNamed type block = false) ∧
+          ∃ system, type.system = some system ∧ object.isNamed system block = true) := by
   unfold findObject at h
-  simp only at h
   split at h
   · rename_i object hf
     cases h
-    have hp := List.find?_some hf
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
-    refine ⟨object, List.mem_of_find?_eq_some hf, rfl, hp.1, ?_⟩
-    cases block <;> simpa using hp.2
+    rcases Option.or_eq_some_iff.mp hf with hf | ⟨hn, hf⟩
+    · exact ⟨object, List.mem_of_find?_eq_some hf, rfl, .inl (by simpa using List.find?_some hf)⟩
+    · obtain ⟨system, hs, hf⟩ := Option.bind_eq_some_iff.mp hf
+      refine ⟨object, List.mem_of_find?_eq_some hf, rfl, .inr ⟨fun other ho => ?_, system, hs, ?_⟩⟩
+      · simpa using List.find?_eq_none.mp hn other ho
+      · simpa using List.find?_some hf
   · split at h <;> cases h
 
 theorem findDataBlock_ok {name : String} {blocks : List BlockEntry} {relationId : UInt32}

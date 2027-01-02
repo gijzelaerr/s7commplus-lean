@@ -88,3 +88,12 @@ import LeanS7CommPlus.Devices
 import LeanS7CommPlus.SessionInfo
 import LeanS7CommPlus.Control
 import LeanS7CommPlus.Dispatch
+import LeanS7CommPlus.TextLibrary
+import LeanS7CommPlus.AlarmClasses
+import LeanS7CommPlus.ProgramStructure
+import LeanS7CommPlus.ObjectRequests
+import LeanS7CommPlus.CpuUsage
+import LeanS7CommPlus.Snapshot
+import LeanS7CommPlus.Traces
+import LeanS7CommPlus.ProgramIO
+import LeanS7CommPlus.ProgramOperationsIO

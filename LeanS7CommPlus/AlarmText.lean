@@ -412,20 +412,55 @@ def formatValue (format : List Char) (value : Shown) : Option (List Char) :=
 
 /-! ## Tokens -/
 
-/-- A token after its `@`: the index's digits, the format with its `%`, and what follows the
-    closing `@`. -/
-def token (text : List Char) : Option (List Char × List Char × List Char) :=
+/-- The element types a token can name between its number and its format, as in `@5W%d@`. -/
+def isElement (c : Char) : Bool := ['B', 'C', 'D', 'I', 'O', 'R', 'T', 'W', 'X', 'Y'].contains c
+
+/-- The bytes of an element type; `T` has no size. -/
+def elementSize : Option Char → Option Nat
+  | some c =>
+    if c = 'B' ∨ c = 'C' ∨ c = 'Y' then some 1
+    else if c = 'W' ∨ c = 'I' then some 2
+    else if c = 'D' ∨ c = 'X' ∨ c = 'R' then some 4
+    else if c = 'O' then some 8
+    else none
+  | none => none
+
+/-- The element type at the start of a token's rest, and what follows it. -/
+def splitElement : List Char → Option Char × List Char
+  | c :: rest => if isElement c then (some c, rest) else (none, c :: rest)
+  | [] => (none, [])
+
+structure Token where
+  digits : List Char
+  element : Option Char
+  /-- The format, with its `%`. -/
+  format : List Char
+  deriving BEq, DecidableEq, Repr
+
+/-- The token as the text writes it, without the `@` before it. -/
+def Token.text (t : Token) : List Char := t.digits ++ t.element.toList ++ t.format ++ ['@']
+
+/-- A token after its `@`, and what follows the closing `@`. -/
+def token (text : List Char) : Option (Token × List Char) :=
   let digits := text.takeWhile isDigit
-  match text.dropWhile isDigit with
+  match (splitElement (text.dropWhile isDigit)).2 with
   | '%' :: rest =>
     let format := rest.takeWhile (· != '@')
     match rest.dropWhile (· != '@') with
-    | '@' :: after => if digits = [] ∨ 9 < digits.length ∨ format = [] then none else some (digits, '%' :: format, after)
+    | '@' :: after =>
+      if digits = [] ∨ 9 < digits.length ∨ format = [] then none
+      else some ({ digits, element := (splitElement (text.dropWhile isDigit)).1, format := '%' :: format }, after)
     | _ => none
   | _ => none
 
-theorem token_text {text digits format after : List Char} (h : token text = some (digits, format, after)) :
-    text = digits ++ format ++ '@' :: after := by
+theorem splitElement_text (text : List Char) :
+    (splitElement text).1.toList ++ (splitElement text).2 = text := by
+  cases text with
+  | nil => rfl
+  | cons c rest => simp only [splitElement]; split <;> rfl
+
+theorem token_text {text after : List Char} {t : Token} (h : token text = some (t, after)) :
+    text = t.text ++ after := by
   unfold token at h
   simp only at h
   split at h
@@ -437,37 +472,212 @@ theorem token_text {text digits format after : List Char} (h : token text = some
       · cases h
         have h₁ := List.takeWhile_append_dropWhile (p := isDigit) (l := text)
         have h₂ := List.takeWhile_append_dropWhile (p := fun c => c != '@') (l := rest)
-        rw [hrest] at h₁
+        have h₃ := splitElement_text (text.dropWhile isDigit)
+        rw [hrest] at h₃
         rw [hafter] at h₂
-        simp only [List.append_assoc, List.cons_append]
-        rw [h₂]
-        exact h₁.symm
+        simp only [Token.text, List.append_assoc, List.cons_append, List.nil_append]
+        rw [h₂, h₃, h₁]
     · cases h
   · cases h
 
-/-- What a token becomes: the value in its format, or the token itself. -/
-def replacement (values : List (UInt32 × List UInt8)) (digits format : List Char) : List Char :=
-  let shown := do
-    let (root, bytes) ← values[number digits]?
-    formatValue format (← decodeAssociated root bytes)
-  shown.getD ('@' :: digits ++ format ++ ['@'])
+/-! ## The values the tokens name -/
 
-/-- A text with its tokens filled in, from left to right. -/
-def fill (values : List (UInt32 × List UInt8)) : List Char → List Char
-  | [] => []
-  | c :: rest =>
+/-- The value of a token: the bytes of an integer or of an element of the packed values, or
+    the value itself. -/
+inductive Arg where
+  | bytes (value : List UInt8)
+  | shown (value : Shown)
+  deriving BEq, DecidableEq, Repr
+
+/-- The low `count` bytes of a number, the highest first. -/
+def bytesOf : Nat → Nat → List UInt8
+  | 0, _ => []
+  | count + 1, n => bytesOf count (n / 256) ++ [UInt8.ofNat n]
+
+/-- The bytes of a system diagnostics alarm: when no value has a type, the second holds them all. -/
+def packed (values : List (UInt32 × List UInt8)) : Option (List UInt8) :=
+  match values with
+  | _ :: (_, bytes) :: _ => if values.all (·.1 == 0) then some bytes else none
+  | _ => none
+
+/-- Value `index` as an element type (s7commplus `_AssociatedValues.get`): element `index` of
+    the packed values, counted from 1, or associated value `index`, counted from 0. -/
+def argument (values : List (UInt32 × List UInt8)) (index : Nat) (element : Option Char) : Option Arg :=
+  match packed values with
+  | some all => do
+    let size ← elementSize element
+    let bytes := (all.drop ((index - 1) * size)).take size
+    if index ≠ 0 ∧ bytes.length = size then some (.bytes bytes) else none
+  | none => do
+    let (root, raw) ← values[index]?
+    let value ← decodeAssociated root raw
+    match elementSize element, value.int? with
+    | some size, some n => some (.bytes (bytesOf size (n % ((2 ^ (8 * size) : Nat) : Int)).toNat))
+    | _, _ => some (.shown value)
+
+/-- The size in bytes of associated value `index`, 0 without it. -/
+def rootSize (values : List (UInt32 × List UInt8)) (index : Nat) : Nat := (values[index]?.map (·.2.length)).getD 0
+
+/-- An integer as the unsigned number of its bytes (`_unsigned`). -/
+def Arg.unsigned (size : Nat) : Arg → Option Nat
+  | .bytes value => some (natOf value)
+  | .shown value => value.int?.map fun (n : Int) => if 0 ≤ n then n.toNat else (n + ((2 ^ (8 * size) : Nat) : Int)).toNat
+
+/-- The letter of the conversion at the start of a text, without its `%`: the letter after `h`,
+    `l` or `L` when there is one. -/
+def conversionAt (text : List Char) : Option Char :=
+  let text := ((text.dropWhile (['-', '+', ' ', '#', '0'].contains ·)).dropWhile isDigit)
+  let text := match text with
+    | '.' :: rest => rest.dropWhile isDigit
+    | _ => text
+  match text with
+  | c :: d :: _ => if ['h', 'l', 'L'].contains c && isLetter d then some d else if isLetter c then some c else none
+  | [c] => if isLetter c then some c else none
+  | [] => none
+
+/-- The letter of the first conversion in a format (`_CONVERSION`). -/
+def conversionOf : List Char → Option Char
+  | [] => none
+  | '%' :: rest => match conversionAt rest with
+    | some c => some c
+    | none => conversionOf rest
+  | _ :: rest => conversionOf rest
+
+/-- The width and letter of a format that is one hexadecimal or binary conversion
+    (`_HEX_OR_BINARY`), which fills with zeros. -/
+def paddedRadix : List Char → Option (Nat × Char)
+  | '%' :: rest =>
+    match rest.dropWhile isDigit with
+    | [c] => if (rest.takeWhile isDigit).length ≤ 3 ∧ (c = 'x' ∨ c = 'X' ∨ c = 'b') then
+        some (number (rest.takeWhile isDigit), c) else none
+    | _ => none
+  | _ => none
+
+/-- `n` in the base of `%x`, `%X` or `%b`, with zeros before it up to the width. -/
+def radixText (width : Nat) (conversion : Char) (n : Nat) : List Char :=
+  let digits := padZeros width (Nat.toDigits (if conversion = 'b' then 2 else 16) n)
+  if conversion = 'X' then upper digits else digits
+
+/-- Bytes as the text they are in Latin-1: a character that cannot be printed is a space, and
+    the spaces around it are dropped. -/
+def printedText (bytes : List UInt8) : List Char :=
+  let chars := (latin1 bytes).map fun c =>
+    let n := c.toNat
+    if (32 ≤ n ∧ n < 127) ∨ (160 < n ∧ n ≠ 173) then c else ' '
+  ((chars.dropWhile (· == ' ')).reverse.dropWhile (· == ' ')).reverse
+
+/-- A value as the conversion of a token shows it (s7commplus `_show`), `none` when it cannot. -/
+def showArg (format : List Char) (element : Option Char) (size : Nat) (value : Arg) : Option (List Char) := do
+  if hugeConversion format then none
+  let kind ← conversionOf format
+  let isInteger := match value with
+    | .shown (.real _) | .shown (.text _) => false
+    | _ => true
+  if ['x', 'X', 'b', 'u', 'o'].contains kind && isInteger then
+    let n ← value.unsigned size
+    match paddedRadix format with
+    | some (width, conversion) => some (radixText width conversion n)
+    | none => formatValue format (.int n)
+  else match value with
+    | .shown value => formatValue format value
+    | .bytes bytes =>
+      if ['e', 'E', 'f', 'F', 'g', 'G'].contains kind then
+        if element = some 'O' then formatValue format (.real (realOfBits 52 2047 (natOf bytes)))
+        else if element = some 'R' ∨ element = some 'X' ∨ element = some 'D' then
+          formatValue format (.real (realOfBits 23 255 (natOf bytes)))
+        else none
+      else if kind = 's' then formatValue format (.text (printedText bytes))
+      else if kind = 'd' ∨ kind = 'i' then formatValue format (.int (signedOf (8 * bytes.length) (natOf bytes)))
+      else formatValue format (.int (natOf bytes))
+
+/-! ## Text lists in tokens -/
+
+/-- A text list as a token names it. -/
+inductive ListName where
+  | number (number : Nat)
+  | name (name : List Char)
+  deriving BEq, DecidableEq, Repr
+
+/-- The text of a value in a text list, in the language the text is filled in for. -/
+abbrev Lookup := ListName → Nat → Option (List Char)
+
+/-- No text lists. -/
+def noLists : Lookup := fun _ _ => none
+
+/-- What follows `%t#` in a token that uses a text list (`_TEXT_LIST`). -/
+def listName? : List Char → Option (List Char)
+  | '%' :: rest => match rest.dropWhile isDigit with
+    | 't' :: '#' :: c :: name => some (c :: name)
+    | _ => none
+  | _ => none
+
+/-- The list `%t#NAME` uses: `280` and `280K` are list 280, `7W` the list whose number is in
+    word 7, and any other text a list of that name. -/
+def listOf (values : List (UInt32 × List UInt8)) (name : List Char) : Option ListName :=
+  let digits := name.takeWhile isDigit
+  let constant := some (ListName.number (number digits))
+  if digits = [] ∨ 9 < digits.length then some (.name name)
+  else match name.dropWhile isDigit with
+    | [] => constant
+    | [c] =>
+      if c = 'K' then constant
+      else if ['B', 'C', 'D', 'I', 'W', 'X', 'Y'].contains c then
+        ((argument values (number digits) (some c)).bind (·.unsigned (rootSize values (number digits)))).map .number
+      else some (.name name)
+    | _ => some (.name name)
+
+/-- How many texts of lists one alarm text may look up (`_MAX_TEXT_LIST_LOOKUPS`), and how deep
+    the texts of lists may use other lists (`_MAX_TEXT_LIST_DEPTH`). -/
+def maxLookups : Nat := 1000
+def maxDepth : Nat := 8
+
+/-- What a token that uses no text list becomes: the value in its format, or the token itself. -/
+def replacement (values : List (UInt32 × List UInt8)) (t : Token) : List Char :=
+  let index := number t.digits
+  ((argument values index t.element).bind (showArg t.format t.element (rootSize values index))).getD ('@' :: t.text)
+
+/-- A text with its tokens filled in, from left to right. `depth` more levels of text lists may
+    be used, and `used` texts of lists were looked up before; the second result counts them. -/
+def fillFrom (lists : Lookup) (values : List (UInt32 × List UInt8)) : Nat → Nat → List Char → List Char × Nat
+  | _, used, [] => ([], used)
+  | depth, used, c :: rest =>
     if c = '@' then
-      match h : token rest with
-      | some (digits, format, after) => replacement values digits format ++ fill values after
-      | none => c :: fill values rest
-    else c :: fill values rest
-termination_by text => text.length
+      match _htoken : token rest with
+      | some (t, after) =>
+        let (shown, used) := match listName? t.format, depth with
+          | none, _ => (replacement values t, used)
+          | some _, 0 => ('@' :: t.text, used)
+          | some name, depth + 1 =>
+            let index := number t.digits
+            match (argument values index t.element).bind (·.unsigned (rootSize values index)) with
+            | none => ('@' :: t.text, used)
+            | some value =>
+              if maxLookups ≤ used then ('@' :: t.text, used)
+              else match (listOf values name).bind (lists · value) with
+                | none => ('@' :: t.text, used + 1)
+                | some text => fillFrom lists values depth (used + 1) text
+        let (filled, used) := fillFrom lists values depth used after
+        (shown ++ filled, used)
+      | none =>
+        let (filled, used) := fillFrom lists values depth used rest
+        (c :: filled, used)
+    else
+      let (filled, used) := fillFrom lists values depth used rest
+      (c :: filled, used)
+termination_by depth _ text => (depth, text.length)
 decreasing_by
-  · have := congrArg List.length (token_text h)
-    simp at this ⊢
+  · exact Prod.Lex.left _ _ (Nat.lt_succ_self _)
+  · apply Prod.Lex.right
+    have := congrArg List.length (token_text _htoken)
+    simp [Token.text] at this ⊢
     omega
-  · simp
-  · simp
+  · apply Prod.Lex.right; simp
+  · apply Prod.Lex.right; simp
+
+/-- A text with its tokens filled in from an alarm's associated values and the text lists
+    (s7commplus `_interpolate_associated_values`). -/
+def fill (values : List (UInt32 × List UInt8)) (text : List Char) (lists : Lookup := noLists) : List Char :=
+  (fillFrom lists values maxDepth 0 text).1
 
 /-! ## The texts of an alarm -/
 
@@ -512,9 +722,9 @@ def utf8Text (raw : ByteArray) : List Char :=
   | some text => text.toList
   | none => utf8Replace none raw.toList
 
-/-- One text of an alarm with its tokens filled in (s7commplus `_alarm_texts`). -/
-def shownText (record : AlarmRecord) (raw : ByteArray) : String :=
-  String.ofList (fill (record.associated.map fun (root, data) => (root, data.toList)) (utf8Text raw))
+/-- One text of an alarm with its tokens filled in. -/
+def shownText (record : AlarmRecord) (raw : ByteArray) (lists : Lookup := noLists) : String :=
+  String.ofList (fill (record.associated.map fun (root, data) => (root, data.toList)) (utf8Text raw) lists)
 
 /-- The texts of an alarm in one language, as s7commplus's `AlarmText` holds them. -/
 structure ShownTexts where
@@ -524,34 +734,59 @@ structure ShownTexts where
   additionalTexts : List String
   deriving BEq, DecidableEq, Repr
 
-/-- The texts of an alarm in the languages asked for, or in every language sent. -/
-def shownTexts (record : AlarmRecord) (languages : Option (List Nat) := none) : List ShownTexts :=
-  (record.texts.filter fun t => languages.all (·.contains t.languageId)).map fun t =>
-    { languageId := t.languageId, infoText := shownText record t.infoText, alarmText := shownText record t.alarmText,
-      additionalTexts := t.additionalTexts.map (shownText record) }
+/-- The LCID of texts that hold for every language. -/
+def invariantLanguage : Nat := 127
+
+/-- The text lists of a program: the languages they are in and the lookup for each. -/
+structure Lists where
+  languages : List Nat
+  lookup : Nat → Lookup
+
+/-- The texts an alarm came with, and with text lists its texts for every language once more for
+    each of their languages it does not have: only the lists translate those. -/
+def languageTexts (record : AlarmRecord) (lists : Option Lists) : List AlarmTexts :=
+  match lists, record.texts.find? (·.languageId == invariantLanguage) with
+  | some lists, some template =>
+    lists.languages.foldl (fun texts language =>
+      if texts.any (·.languageId == language) then texts else texts ++ [{ template with languageId := language }])
+      record.texts
+  | _, _ => record.texts
+
+/-- The texts of an alarm in the languages asked for, or in every language sent (s7commplus
+    `_alarm_texts`). -/
+def shownTexts (record : AlarmRecord) (languages : Option (List Nat) := none) (lists : Option Lists := none) :
+    List ShownTexts :=
+  ((languageTexts record lists).filter fun t => languages.all (·.contains t.languageId)).map fun t =>
+    let filled (raw : ByteArray) := shownText record raw ((lists.map (·.lookup t.languageId)).getD noLists)
+    { languageId := t.languageId, infoText := filled t.infoText, alarmText := filled t.alarmText,
+      additionalTexts := t.additionalTexts.map filled }
 
 /-! ## Theorems -/
 
-/-- A text without `@` stays as it is. -/
-theorem fill_plain (values : List (UInt32 × List UInt8)) (text : List Char) (h : '@' ∉ text) :
-    fill values text = text := by
-  induction text with
-  | nil => simp [fill]
-  | cons c rest ih =>
-    simp only [List.mem_cons, not_or] at h
-    rw [fill, ite_eq_right (Ne.symm h.1), ih h.2]
-
-theorem fill_append_plain (values : List (UInt32 × List UInt8)) (before text : List Char) (h : '@' ∉ before) :
-    fill values (before ++ text) = before ++ fill values text := by
+theorem fillFrom_append_plain (lists : Lookup) (values : List (UInt32 × List UInt8)) (depth used : Nat)
+    (before text : List Char) (h : '@' ∉ before) :
+    fillFrom lists values depth used (before ++ text) =
+      (before ++ (fillFrom lists values depth used text).1, (fillFrom lists values depth used text).2) := by
   induction before with
   | nil => rfl
   | cons c rest ih =>
     simp only [List.mem_cons, not_or] at h
-    rw [List.cons_append, fill, ite_eq_right (Ne.symm h.1), ih h.2, List.cons_append]
+    rw [List.cons_append, fillFrom, ite_eq_right (Ne.symm h.1), ih h.2]
+    rfl
 
-theorem token_of (digits format after : List Char) (hd : digits.all isDigit = true) (hne : digits ≠ [])
-    (hlen : digits.length ≤ 9) (hf : format ≠ []) (hat : '@' ∉ format) :
-    token (digits ++ '%' :: format ++ '@' :: after) = some (digits, '%' :: format, after) := by
+/-- A text without `@` stays as it is. -/
+theorem fill_plain (values : List (UInt32 × List UInt8)) (text : List Char) (lists : Lookup) (h : '@' ∉ text) :
+    fill values text lists = text := by
+  have := fillFrom_append_plain lists values maxDepth 0 text [] h
+  rw [List.append_nil] at this
+  simp [fill, this, fillFrom]
+
+theorem token_of (t : Token) (format after : List Char) (hd : t.digits.all isDigit = true) (hne : t.digits ≠ [])
+    (hlen : t.digits.length ≤ 9) (he : ∀ c ∈ t.element, isElement c = true) (hformat : t.format = '%' :: format)
+    (hf : format ≠ []) (hat : '@' ∉ format) : token (t.text ++ after) = some (t, after) := by
+  obtain ⟨digits, element, _⟩ := t
+  subst hformat
+  simp only at hd hne hlen he ⊢
   have hd' : ∀ c ∈ digits, isDigit c = true := List.all_eq_true.mp hd
   have hf' : ∀ c ∈ format, (c != '@') = true := by
     intro c hc
@@ -559,46 +794,147 @@ theorem token_of (digits format after : List Char) (hd : digits.all isDigit = tr
     rintro rfl
     exact hat hc
   have hp : isDigit '%' = false := by decide
+  have hpe : isElement '%' = false := by decide
+  have hnd : ∀ c, isElement c = true → isDigit c = false := by
+    intro c hc
+    simp only [isElement, List.contains_iff_mem, List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with h | h | h | h | h | h | h | h | h | h <;> subst h <;> decide
+  have hs : splitElement ((digits ++ element.toList ++ '%' :: format ++ ['@'] ++ after).dropWhile isDigit) =
+      (element, '%' :: (format ++ '@' :: after)) := by
+    cases element with
+    | none =>
+      simp [List.dropWhile_append_of_pos hd', hp, splitElement, hpe]
+    | some c =>
+      have hc := he c rfl
+      simp [List.dropWhile_append_of_pos hd', hnd c hc, splitElement, hc]
+  have ht : (digits ++ element.toList ++ '%' :: format ++ ['@'] ++ after).takeWhile isDigit = digits := by
+    cases element with
+    | none => simp [List.takeWhile_append_of_pos hd', hp]
+    | some c => simp [List.takeWhile_append_of_pos hd', hnd c (he c rfl)]
   unfold token
-  rw [List.append_assoc]
-  simp only [List.takeWhile_append_of_pos hd', List.dropWhile_append_of_pos hd', List.cons_append,
-    List.takeWhile_cons, List.dropWhile_cons, hp, Bool.false_eq_true, ite_false, List.append_nil]
+  simp only [Token.text, hs, ht]
   simp only [List.takeWhile_append_of_pos hf', List.dropWhile_append_of_pos hf', List.takeWhile_cons,
     List.dropWhile_cons, bne_self_eq_false, Bool.false_eq_true, ite_false, List.append_nil]
   rw [ite_eq_right]
   simp only [hne, hf, or_false, false_or]
   omega
 
-/-- A token is replaced by its value in its format, and the texts around it are filled on
-    their own. -/
-theorem fill_token (values : List (UInt32 × List UInt8)) (before digits format after : List Char)
-    (hb : '@' ∉ before) (hd : digits.all isDigit = true) (hne : digits ≠ []) (hlen : digits.length ≤ 9)
-    (hf : format ≠ []) (hat : '@' ∉ format) :
-    fill values (before ++ '@' :: (digits ++ '%' :: format ++ '@' :: after)) =
-      before ++ replacement values digits ('%' :: format) ++ fill values after := by
-  rw [fill_append_plain _ _ _ hb, fill, ite_eq_left rfl]
-  have ht := token_of digits format after hd hne hlen hf hat
+/-- A token that uses no text list is replaced by its value in its format, and the texts
+    around it are filled on their own. -/
+theorem fillFrom_token (lists : Lookup) (values : List (UInt32 × List UInt8)) (depth used : Nat)
+    (before : List Char) (t : Token) (format after : List Char) (hb : '@' ∉ before)
+    (hd : t.digits.all isDigit = true) (hne : t.digits ≠ []) (hlen : t.digits.length ≤ 9)
+    (he : ∀ c ∈ t.element, isElement c = true) (hformat : t.format = '%' :: format) (hf : format ≠ [])
+    (hat : '@' ∉ format) (hlist : listName? t.format = none) :
+    (fillFrom lists values depth used (before ++ '@' :: (t.text ++ after))).1 =
+      before ++ replacement values t ++ (fillFrom lists values depth used after).1 := by
+  rw [fillFrom_append_plain _ _ _ _ _ _ hb, fillFrom, ite_eq_left rfl]
+  have ht := token_of t format after hd hne hlen he hformat hf hat
   split
-  · rename_i d f a h
+  · rename_i t' after' h
     rw [ht] at h
     cases h
-    simp
+    simp [hlist]
   · rename_i h
     rw [ht] at h
     cases h
 
-/-- A token stays when there is no such value. -/
-theorem replacement_missing (values : List (UInt32 × List UInt8)) (digits format : List Char)
-    (h : values.length ≤ number digits) :
-    replacement values digits format = '@' :: digits ++ format ++ ['@'] := by
-  simp [replacement, List.getElem?_eq_none h]
+/-- The same of a whole text. -/
+theorem fill_token (lists : Lookup) (values : List (UInt32 × List UInt8)) (before : List Char) (t : Token)
+    (format after : List Char) (hb : '@' ∉ before) (ha : '@' ∉ after)
+    (hd : t.digits.all isDigit = true) (hne : t.digits ≠ []) (hlen : t.digits.length ≤ 9)
+    (he : ∀ c ∈ t.element, isElement c = true) (hformat : t.format = '%' :: format) (hf : format ≠ [])
+    (hat : '@' ∉ format) (hlist : listName? t.format = none) :
+    fill values (before ++ '@' :: (t.text ++ after)) lists = before ++ replacement values t ++ after := by
+  rw [fill, fillFrom_token lists values _ _ before t format after hb hd hne hlen he hformat hf hat hlist]
+  rw [show (fillFrom lists values maxDepth 0 after).1 = after from fill_plain values after lists ha]
 
-/-- Otherwise it is the value in the token's format, when both can be read. -/
-theorem replacement_shown {values : List (UInt32 × List UInt8)} {digits format shown : List Char}
-    {root : UInt32} {bytes : List UInt8} {value : Shown} (hv : values[number digits]? = some (root, bytes))
-    (hd : decodeAssociated root bytes = some value) (hf : formatValue format value = some shown) :
-    replacement values digits format = shown := by
-  simp [replacement, hv, hd, hf]
+/-- A token that uses a text list is replaced by the text of its value there, in which tokens
+    are filled in too, one level of lists deeper. -/
+theorem fillFrom_list (lists : Lookup) (values : List (UInt32 × List UInt8)) (depth used : Nat)
+    (before : List Char) (t : Token) (format after name text : List Char) (list : ListName) (arg : Arg) (value : Nat)
+    (hb : '@' ∉ before) (hd : t.digits.all isDigit = true) (hne : t.digits ≠ []) (hlen : t.digits.length ≤ 9)
+    (he : ∀ c ∈ t.element, isElement c = true) (hformat : t.format = '%' :: format) (hf : format ≠ [])
+    (hat : '@' ∉ format) (hname : listName? t.format = some name) (hlist : listOf values name = some list)
+    (harg : argument values (number t.digits) t.element = some arg)
+    (hvalue : arg.unsigned (rootSize values (number t.digits)) = some value) (hused : used < maxLookups)
+    (htext : lists list value = some text) :
+    (fillFrom lists values (depth + 1) used (before ++ '@' :: (t.text ++ after))).1 =
+      before ++ (fillFrom lists values depth (used + 1) text).1 ++
+        (fillFrom lists values (depth + 1) (fillFrom lists values depth (used + 1) text).2 after).1 := by
+  rw [fillFrom_append_plain _ _ _ _ _ _ hb, fillFrom, ite_eq_left rfl]
+  have ht := token_of t format after hd hne hlen he hformat hf hat
+  split
+  · rename_i t' after' h
+    rw [ht] at h
+    cases h
+    simp [hname, hlist, harg, hvalue, htext, Nat.not_le.mpr hused]
+  · rename_i h
+    rw [ht] at h
+    cases h
+
+/-- No text looks up more than `maxLookups` texts of lists, however the lists use each other. -/
+theorem fillFrom_used (lists : Lookup) (values : List (UInt32 × List UInt8)) :
+    (depth used : Nat) → (text : List Char) → used ≤ maxLookups →
+      (fillFrom lists values depth used text).2 ≤ maxLookups
+  | _, _, [], h => by simpa [fillFrom] using h
+  | depth, used, c :: rest, h => by
+    rw [fillFrom]
+    split
+    · split
+      · rename_i t after htoken
+        have hsize : after.length < (c :: rest).length := by
+          have := congrArg List.length (token_text htoken)
+          simp [Token.text] at this ⊢
+          omega
+        refine fillFrom_used lists values depth _ after ?_
+        split
+        · exact h
+        · exact h
+        · rename_i name depth _
+          simp only
+          split
+          · exact h
+          · split
+            · exact h
+            · rename_i hfree
+              have hnext : used + 1 ≤ maxLookups := by omega
+              split
+              · exact hnext
+              · exact fillFrom_used lists values depth _ _ hnext
+      · exact fillFrom_used lists values depth _ rest h
+    · exact fillFrom_used lists values depth _ rest h
+termination_by depth _ text => (depth, text.length)
+
+/-- A token stays when there is no such value. -/
+theorem replacement_missing (values : List (UInt32 × List UInt8)) (t : Token) (hp : packed values = none)
+    (h : values.length ≤ number t.digits) : replacement values t = '@' :: t.text := by
+  simp [replacement, argument, hp, List.getElem?_eq_none h]
+
+/-- Otherwise it is the value as its conversion shows it. -/
+theorem replacement_shown {values : List (UInt32 × List UInt8)} {t : Token} {arg : Arg} {shown : List Char}
+    (ha : argument values (number t.digits) t.element = some arg)
+    (hs : showArg t.format t.element (rootSize values (number t.digits)) arg = some shown) :
+    replacement values t = shown := by
+  simp [replacement, ha, hs]
+
+theorem bytesOf_length (count n : Nat) : (bytesOf count n).length = count := by
+  induction count generalizing n with
+  | zero => rfl
+  | succ count ih => simp [bytesOf, ih]
+
+/-- The bytes of a number are that number. -/
+theorem natOf_bytesOf (count n : Nat) (h : n < 256 ^ count) : natOf (bytesOf count n) = n := by
+  induction count generalizing n with
+  | zero => simp only [Nat.pow_zero] at h; simp [bytesOf, natOf]; omega
+  | succ count ih =>
+    have hd : n / 256 < 256 ^ count := by
+      rw [Nat.pow_succ] at h
+      exact Nat.div_lt_of_lt_mul (by rw [Nat.mul_comm]; exact h)
+    have := ih _ hd
+    simp only [natOf] at this
+    simp only [bytesOf, natOf, List.foldl_append, List.foldl_cons, List.foldl_nil, this, UInt8.toNat_ofNat']
+    omega
 
 /-- The rounded quotient is a nearest integer: at most half a divisor away. -/
 theorem roundDiv_close (n d : Nat) (hd : 0 < d) :
@@ -681,7 +1017,7 @@ theorem formatValue_s (text : List Char) : formatValue ['%', 's'] (.text text) =
 /-- A text that is valid UTF-8 and holds no `@` is shown as it was sent. -/
 theorem shownText_plain (record : AlarmRecord) (text : String) (h : '@' ∉ text.toList) :
     shownText record text.toUTF8 = text := by
-  simp [shownText, utf8Text, String.fromUTF8?, String.fromUTF8, text.isValidUTF8, fill_plain _ _ h, String.toUTF8]
+  simp [shownText, utf8Text, String.fromUTF8?, String.fromUTF8, text.isValidUTF8, fill_plain _ _ _ h, String.toUTF8]
 
 end AlarmText
 end LeanS7CommPlus

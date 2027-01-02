@@ -22,6 +22,7 @@ from pathlib import Path
 from s7commplus import Client
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from program_checks import program_checks
 from sessionkey_emulator import KEY2, SESSION_KEY
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -449,6 +450,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         if not sessionkey:
             explore_xml_checks(port)
         program_object_checks(port, sessionkey)
+        program_checks(cli, expect, port, sessionkey)
         subscription_checks(port, sessionkey)
         alarm_checks(port)
     finally:

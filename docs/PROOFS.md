@@ -369,10 +369,56 @@ theirs; `AlarmText.replacement_missing` and `AlarmText.replacement_shown` say by
 `AlarmText.scaled_close` and `AlarmText.roundDiv_tie`: the digits `%.pf`, `%.pe` and `%.pg`
 show are the nearest ones, a tie going to the even digit. `AlarmText.shortest_readsBack`: the
 digits `%s` shows are read back as the same LREAL. `AlarmText.layout_length`: a value fills at
-least its width. `AlarmText.formatValue_d` and `AlarmText.formatValue_s` give the two commonest formats
+least its width. A token `%t#NAME` or `%t#N` takes the text of the value from a text list
+(`TextLibrary.TextLists.forAlarms`), whose own tokens are filled in too; lists that use each
+other end at a fixed depth and a fixed number of replacements. `AlarmText.formatValue_d` and `AlarmText.formatValue_s` give the two commonest formats
 in full. Two limits: `%r` takes every character above U+00FF for printable, and `%c` of a
 surrogate code point leaves the token. The differential fuzzer compares whole texts with
 s7commplus, with values of every datatype and every flag, width, precision and conversion.
+
+### Texts, alarm classes and folders of the program
+
+Modules: `LeanS7CommPlus.TextLibrary`, `LeanS7CommPlus.AlarmClasses`,
+`LeanS7CommPlus.ProgramStructure`.
+
+A text library holds index tables of little-endian records and length-prefixed texts.
+`TextLibrary.index_encode`, `TextLibrary.index_canonical`, `TextLibrary.textAt_encode` and
+`TextLibrary.textAt_canonical`: an index and a text read back from their encoding, and what is
+read is encoded at the offset it was read from. Every index takes its bytes from a budget of the
+table's size, so that records that share one large index cannot make a small reply build a large
+result. `TextLibrary.textLists` and `TextLibrary.configuredAlarmTexts` read the two libraries,
+and `TextLibrary.find_fallback`: a list without a text in a language answers with the text of no
+language. `AlarmClasses.hmiInfo_encode`: the class, producer and priority of an alarm read back
+from its HMI information. `ProgramStructure.programStructure` reads the document with every
+block and tag table and its folder (`ProgramStructure.folderOf_none`,
+`ProgramStructure.unescape_plain`). The fuzz kinds `textlists`, `alarmtexts`, `languages`,
+`listnames`, `alarmclasses`, `hmiinfo`, `listtext` and `program` compare them with s7commplus.
+Whole replies of a CPU 1211C FW V4.7, a CPU 1511-1 PN FW V2.9.9 and a CPU 1512SP F-1 PN
+FW V4.1.6 (2027-01-02, up to 395 kB, not in the repository) gave the texts, classes and folders
+s7commplus reads.
+
+### CPU usage, limits and snapshots
+
+Modules: `LeanS7CommPlus.ObjectRequests`, `LeanS7CommPlus.CpuUsage`,
+`LeanS7CommPlus.Snapshot`.
+
+`decodeVariables_encode` and `decodePath_encode`: the requests for several variables of an
+object and for a path into it carry exactly these. `CpuUsage.valuesOf_sound`: each number is
+that of a variable asked for. `Snapshot.decodeValueReply_encode` reads a part of a data block.
+`Snapshot.mayLoad_ok`: a snapshot is loaded only into a block with its type info, its layout
+stamp and the size of each part. `OperationsIO.loadSnapshot_tooLarge`: one with a part too large
+for a request is refused with nothing sent.
+
+### Trace jobs and block watches
+
+Module: `LeanS7CommPlus.Traces`.
+
+`Traces.traceJob_decode` and `Traces.watchJob_decode`: the object sent for a job reads back as
+the job. `Traces.traces_sound`: each trace read is an object of the job container. The byte
+strings that say what to record are taken as they are, as in s7commplus.
+`OperationsIO.createTrace_malformed` and `OperationsIO.deleteListed_unlisted`: a job without a
+request, a trigger or an interpretation, and the deletion of an object the PLC does not list,
+send nothing. No job has been installed on a controller.
 
 ### Inflate
 
@@ -733,6 +779,10 @@ reported only when no name record was sent. `Network.networkParameters_object` a
 ### Block properties
 
 Module: `LeanS7CommPlus.BlockProperties`.
+
+`blockTypeOf` names a block's type, a system block's from the area of its relation id, and
+`failsafeOf` tells a failsafe block by a bit of its class flags (`objectClassFlags_block`), both
+as s7commplus does (fuzz kind `blocktype`).
 
 The name, number, language,
 memory sizes, change and load times, titles and comments by language, type info and

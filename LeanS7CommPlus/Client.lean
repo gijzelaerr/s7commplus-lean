@@ -20,6 +20,7 @@ import LeanS7CommPlus.SubscriptionRegistry
 import LeanS7CommPlus.SubscriptionGroups
 import LeanS7CommPlus.Plcsim
 import LeanS7CommPlus.Alarms
+import LeanS7CommPlus.Traces
 import LeanS7CommPlus.Alarm
 
 /-!
@@ -1144,6 +1145,13 @@ def deleteAccepted (what : String) (body : ByteArray) : Except String Unit :=
   | .ok value => .error s!"{what} delete failed: PLC returned {showCode value}"
   | .error error => .error s!"DeleteObject reply: {reprStr error}"
 
+/-- Whether a reply body accepts a request: its return value is zero. -/
+def accepted (what : String) (body : ByteArray) : Except String Unit :=
+  match decodeReturnValue body with
+  | .ok 0 => .ok ()
+  | .ok value => .error s!"{what} failed: PLC returned {showCode value}"
+  | .error error => .error s!"{what}: {reprStr error}"
+
 /-- The object id of an alarm subscription's accepted CreateObject reply body: its first. -/
 def alarmSubscriptionId (body : ByteArray) : Except String UInt32 :=
   match createdObjectIds body with
@@ -1263,6 +1271,86 @@ def Client.unsubscribeW (wire : Wire m) (client : Client) (subscriptionId : UInt
   let body ← orFailTextW (client.replyBody FunctionCode.deleteObject payload)
   orFailTextW (deleteAccepted "subscription" body)
   pure { client with registry := client.registry.unregister subscriptionId.toNat }
+
+/-! ### Block watches -/
+
+/-- Set an attribute of a job: whether the PLC accepted it. -/
+def Client.setJobValueW (wire : Wire m) (client : Client) (object attributeId : UInt32) (value : PValue)
+    (what : String) : m (Client × Except String Unit) := do
+  let (client, payload) ← client.stepW wire (.setVariableOf object attributeId value.encode)
+  pure (client, (client.replyBody FunctionCode.setVariable payload).bind (accepted what))
+
+/-- Delete a job or its subscription. -/
+def Client.deleteJobW (wire : Wire m) (client : Client) (object : UInt32) (what : String) : m Client := do
+  let (client, payload) ← client.stepW wire (.deleteSubscription object client.qualifierForm)
+  let body ← orFailTextW (client.replyBody FunctionCode.deleteObject payload)
+  orFailTextW (accepted what body)
+  pure client
+
+/-- Create an object and return the ids of it and the objects in it. -/
+def Client.createObjectsW (wire : Wire m) (client : Client) (parent : UInt32) (object : ByteArray) :
+    m (Client × List UInt32) := do
+  let (client, payload) ← client.stepW wire (.createIn parent object)
+  let body ← orFailTextW (client.replyBody FunctionCode.createObject payload)
+  let ids ← orFailTextW (createdObjectIds body)
+  pure (client, ids)
+
+/-- Let the PLC send one more report of a watch. -/
+def Client.creditWatchW (wire : Wire m) (client : Client) (reference : UInt32) : m (Client × Except String Unit) :=
+  client.setJobValueW wire reference 2711 (.usint 1) "the request of a block watch report"
+
+/-- Start a watch's job and ask for its first report. -/
+def Client.startWatchW (wire : Wire m) (client : Client) (watch : Traces.Watch) : m (Client × Except String Unit) := do
+  let (client, started) ← client.setJobValueW wire watch.job Traces.enabledConfigured (.bool 1)
+    "the start of the block watch"
+  match started with
+  | .ok () => client.creditWatchW wire watch.reference
+  | .error message => pure (client, .error message)
+
+/-- Install a watch job in the session and subscribe to its reports (s7commplus
+    `create_block_watch()`). It changes the PLC and was never run on one. What was made before
+    a refusal is removed again when the connection still works; it ends with the session. -/
+def Client.createWatchW (wire : Wire m) (client : Client) (job : Traces.WatchJob) (queueSize : Nat := 100) :
+    m (Client × Traces.Watch) := do
+  orFailTextW (Traces.checkBytes [("request", job.request), ("trigger", job.trigger)])
+  if queueSize = 0 then failW "queue size must be positive"
+  let container := (client.createReply.map (·.subscriptionContainer)).getD 0
+  if container == 0 then failW "the PLC did not provide a subscription container object"
+  let (client, ids) ← client.createObjectsW wire client.session.sessionId (Traces.watchObject job)
+  let some jobId := ids.head? | failW "no object id of the block watch"
+  let object := Traces.watchSubscription job.name client.session.sessionId jobId
+  let (client, payload) ← client.stepW wire (.createIn container object)
+  match (client.replyBody FunctionCode.createObject payload).bind createdObjectIds with
+  | .ok (id :: reference :: _) =>
+    let watch : Traces.Watch := { id, job := jobId, reference }
+    let some registry := client.registry.register id.toNat 1 (-1) 0 queueSize [] 0
+      | failW "queue size must be positive"
+    let (client, started) ← ({ client with registry } : Client).startWatchW wire watch
+    match started with
+    | .ok () => pure (client, watch)
+    | .error message =>
+      let client ← client.deleteJobW wire id "the removal of the block watch"
+      let _ ← client.deleteJobW wire jobId "the removal of the block watch"
+      failW message
+  | .ok _ =>
+    let _ ← client.deleteJobW wire jobId "the removal of the block watch"
+    failW "the PLC did not return the ids of the subscription to the block watch"
+  | .error message =>
+    let _ ← client.deleteJobW wire jobId "the removal of the block watch"
+    failW message
+
+/-- The next report of a watch; the PLC is asked for the one after it. -/
+def Client.receiveWatchResultW (wire : Wire m) (client : Client) (watch : Traces.Watch) :
+    m (Client × Traces.WatchResult) := do
+  let (client, notification) ← Client.receiveNotificationW wire (some watch.id) maxNotificationRounds client
+  let (client, credited) ← client.creditWatchW wire watch.reference
+  orFailTextW credited
+  pure (client, Traces.watchResult notification)
+
+/-- Stop a watch: delete its subscription, then its job. -/
+def Client.deleteWatchW (wire : Wire m) (client : Client) (watch : Traces.Watch) : m Client := do
+  let client ← client.unsubscribeW wire watch.id
+  client.deleteJobW wire watch.job "the deletion of the block watch"
 
 /-- Subscribe to alarm events over `wire`: the new alarm subscription's object id. -/
 def Client.subscribeAlarmsW (wire : Wire m) (client : Client) (options : AlarmOptions := {}) :
@@ -1660,6 +1748,11 @@ class PlcSession (σ : Type) where
   getVariable : σ → UInt32 → UInt32 → IO (σ × ByteArray)
   /-- One SetVariable of an encoded value to an address of an object: the reply body. -/
   setVariable : σ → UInt32 → UInt32 → ByteArray → IO (σ × ByteArray)
+  /-- One request of the session and the reply body. -/
+  request : σ → Request → IO (σ × ByteArray) :=
+    fun _ _ => throw <| IO.userError "this request is not supported in this session"
+  /-- The session's own object. -/
+  sessionObject : σ → UInt32 := fun _ => 0
   /-- Create a data subscription to items: its object id. -/
   subscribe : σ → List Subscription.RefItem → SubscriptionOptions → IO (σ × UInt32) :=
     fun _ _ _ => throw <| IO.userError "subscriptions are not supported in this session"
@@ -1678,6 +1771,15 @@ class PlcSession (σ : Type) where
   /-- The next alarm notification. -/
   receiveAlarmNotification : σ → IO (σ × AlarmEvent) :=
     fun _ => throw <| IO.userError "alarms are not supported in this session"
+  /-- Install a job that watches the values inside a block. -/
+  createWatch : σ → Traces.WatchJob → IO (σ × Traces.Watch) :=
+    fun _ _ => throw <| IO.userError "block watches are not supported in this session"
+  /-- The next report of a block watch. -/
+  receiveWatchResult : σ → Traces.Watch → IO (σ × Traces.WatchResult) :=
+    fun _ _ => throw <| IO.userError "block watches are not supported in this session"
+  /-- Stop and remove a block watch. -/
+  deleteWatch : σ → Traces.Watch → IO σ :=
+    fun _ _ => throw <| IO.userError "block watches are not supported in this session"
   /-- Delete an alarm subscription. -/
   unsubscribeAlarms : σ → UInt32 → IO σ :=
     fun _ _ => throw <| IO.userError "alarms are not supported in this session"
@@ -1722,6 +1824,13 @@ def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List 
     IO (Client × ByteArray) :=
   client.exploreRawW client.ioWire exploreId attributes
 
+/-- One request over `wire` and the body of its reply (`Client.replyBody`). -/
+def Client.requestW {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] (wire : Wire m) (client : Client)
+    (request : Request) : m (Client × ByteArray) := do
+  let (client, payload) ← client.stepW wire request
+  let body ← orFailTextW (client.replyBody request.function payload)
+  pure (client, body)
+
 instance : PlcSession Client where
   tryExplore := fun client exploreId attributes => client.tryExploreW client.ioWire exploreId attributes
   readExchange := Client.readExchange
@@ -1734,6 +1843,11 @@ instance : PlcSession Client where
   frameOverhead := Client.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
+  request := fun client request => client.requestW client.ioWire request
+  createWatch := fun client job => client.createWatchW client.ioWire job
+  receiveWatchResult := fun client watch => client.receiveWatchResultW client.ioWire watch
+  deleteWatch := fun client watch => client.deleteWatchW client.ioWire watch
+  sessionObject := fun client => client.session.sessionId
   subscribe := fun client items options => client.subscribe items options
   readAlarms := Client.readAlarms
   subscribeAlarms := fun client options => client.subscribeAlarms options
@@ -1753,6 +1867,10 @@ structure SessionOps (σ : Type) (m : Type → Type) where
   tryExplore : σ → UInt32 → List UInt32 → m (σ × Option (List Item))
   getVariable : σ → UInt32 → UInt32 → m (σ × ByteArray)
   setVariable : σ → UInt32 → UInt32 → ByteArray → m (σ × ByteArray)
+  /-- One request and the reply body. -/
+  request : σ → Request → m (σ × ByteArray)
+  /-- The session's own object. -/
+  sessionObject : σ → UInt32
   qualifierForm : σ → QualifierForm
   /-- Bytes this session's request frames add to a payload, for planning batches. -/
   frameOverhead : σ → Nat
@@ -1765,6 +1883,8 @@ def PlcSession.ops (σ : Type) [PlcSession σ] : SessionOps σ IO where
   tryExplore := PlcSession.tryExplore
   getVariable := PlcSession.getVariable
   setVariable := PlcSession.setVariable
+  request := PlcSession.request
+  sessionObject := PlcSession.sessionObject
   qualifierForm := PlcSession.qualifierForm
   frameOverhead := PlcSession.frameOverhead
 
@@ -1779,6 +1899,8 @@ def Client.wireOps (wire : Wire m) : SessionOps Client m where
   tryExplore := Client.tryExploreW wire
   getVariable := fun client objectId address => client.stepW wire (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.stepW wire (.setVariableOf objectId address value)
+  request := Client.requestW wire
+  sessionObject := fun client => client.session.sessionId
   qualifierForm := Client.qualifierForm
   frameOverhead := Client.frameOverhead
 
