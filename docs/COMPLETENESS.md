@@ -11,9 +11,11 @@ Baseline: 2026-12-06, `main` at `d8179e0`. Version 0.1.0 was released on 2026-11
 [its notes](releases/0.2.0.md) and
 [the readiness record](../reports/release-readiness-0.2.0-2026-12-09.md). Version 0.3.0 was
 released on 2026-12-23; see [its notes](releases/0.3.0.md) and
-[the readiness record](../reports/release-readiness-0.3.0-2026-12-23.md). Version 0.4.0 is
-prepared; see [its notes](releases/0.4.0.md) and
-[the readiness record](../reports/release-readiness-0.4.0-2027-01-02.md). The phases, their results and the owner's decisions
+[the readiness record](../reports/release-readiness-0.3.0-2026-12-23.md). Version 0.4.0 was
+released on 2027-01-02; see [its notes](releases/0.4.0.md) and
+[the readiness record](../reports/release-readiness-0.4.0-2027-01-02.md). Version 0.4.1 is
+prepared; see [its notes](releases/0.4.1.md) and
+[the readiness record](../reports/release-readiness-0.4.1-2027-01-02.md). The phases, their results and the owner's decisions
 are in [the implementation plan](plans/implementation.md).
 
 ## Scope and meaning of completion
